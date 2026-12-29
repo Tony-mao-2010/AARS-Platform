@@ -86,9 +86,10 @@ class IncrementalIngestor:
         bootstrap_days: int = 120,
         candle_overlap: timedelta = timedelta(hours=2),
         funding_overlap: timedelta = timedelta(hours=8),
-        candle_fetcher: CandleFetcher = fetch_binance_spot_history,
-        funding_fetcher: FundingFetcher = fetch_binance_funding_history,
-        funding_info_fetcher: FundingInfoFetcher = fetch_binance_funding_info,
+        candle_fetcher: CandleFetcher | None = None,
+        funding_fetcher: FundingFetcher | None = None,
+        funding_info_fetcher: FundingInfoFetcher | None = None,
+        provider: object | None = None,
     ) -> None:
         if bootstrap_days <= 0:
             raise ValueError("bootstrap_days must be positive")
@@ -100,9 +101,25 @@ class IncrementalIngestor:
         self.bootstrap_days = bootstrap_days
         self.candle_overlap = candle_overlap
         self.funding_overlap = funding_overlap
-        self.candle_fetcher = candle_fetcher
-        self.funding_fetcher = funding_fetcher
-        self.funding_info_fetcher = funding_info_fetcher
+        self.provider = provider
+        if provider is not None:
+            self.candle_fetcher = candle_fetcher or provider.fetch_candles
+            self.funding_fetcher = funding_fetcher or provider.fetch_funding_history
+            self.funding_info_fetcher = funding_info_fetcher or (
+                lambda observed_at: provider.fetch_funding_info(
+                    observed_at=observed_at, symbols=self.symbols
+                )
+            )
+            self.candle_source = getattr(provider, "candle_source", "public_candles_incremental")
+            self.funding_source = getattr(provider, "funding_source", "public_funding_incremental")
+            self.funding_info_source = getattr(provider, "funding_info_source", "public_funding_info")
+        else:
+            self.candle_fetcher = candle_fetcher or fetch_binance_spot_history
+            self.funding_fetcher = funding_fetcher or fetch_binance_funding_history
+            self.funding_info_fetcher = funding_info_fetcher or fetch_binance_funding_info
+            self.candle_source = "binance_spot_public_incremental"
+            self.funding_source = "binance_usdm_public_incremental"
+            self.funding_info_source = "binance_usdm_public_funding_info"
 
     def _start(self, latest: datetime | None, overlap: timedelta, end: datetime) -> datetime:
         return latest - overlap if latest is not None else end - timedelta(days=self.bootstrap_days)
@@ -117,7 +134,7 @@ class IncrementalIngestor:
             )
             upserted = self.store.upsert_funding_cadence_observations(
                 observations,
-                source="binance_usdm_public_funding_info",
+                source=self.funding_info_source,
             )
             records.append(
                 ResourceIngestion(
@@ -156,7 +173,7 @@ class IncrementalIngestor:
             )
             try:
                 candles = self.candle_fetcher(symbol, self.timeframe, candle_start, started)
-                upserted = self.store.upsert_candles(candles, source="binance_spot_public_incremental")
+                upserted = self.store.upsert_candles(candles, source=self.candle_source)
                 records.append(
                     ResourceIngestion(
                         "candles", symbol, candle_start.isoformat(), started.isoformat(),
@@ -177,7 +194,7 @@ class IncrementalIngestor:
             try:
                 funding = self.funding_fetcher(symbol, funding_start, started)
                 upserted = self.store.upsert_funding_rates(
-                    funding, source="binance_usdm_public_incremental"
+                    funding, source=self.funding_source
                 )
                 records.append(
                     ResourceIngestion(

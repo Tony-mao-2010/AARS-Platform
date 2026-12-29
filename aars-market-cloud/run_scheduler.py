@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from aars_market.ingestion import IncrementalIngestor, run_scheduler
+from aars_market.providers import create_market_data_provider
 from aars_market.service import DEFAULT_SYMBOLS
 from aars_market.storage import MarketStore
 
@@ -17,8 +18,10 @@ def main() -> None:
     parser.add_argument("--max-cycles", type=int, default=0, help="0 runs until interrupted")
     parser.add_argument("--bootstrap-days", type=int, default=120)
     parser.add_argument("--symbols", nargs="+", default=list(DEFAULT_SYMBOLS))
+    parser.add_argument("--provider", default=None, help="Public data provider: okx|coinbase|binance")
     args = parser.parse_args()
 
+    provider = create_market_data_provider(args.provider)
     store = MarketStore(Path(args.db))
     store.init_db()
     ingestor = IncrementalIngestor(
@@ -26,8 +29,10 @@ def main() -> None:
         symbols=args.symbols,
         timeframe=args.interval,
         bootstrap_days=args.bootstrap_days,
+        provider=provider,
     )
     print("execution_mode=PAPER_ONLY")
+    print(f"data_provider={provider.name}")
     print("scheduler_scope=PUBLIC_MARKET_DATA_ONLY")
     try:
         run_scheduler(
