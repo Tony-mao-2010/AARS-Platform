@@ -103,3 +103,26 @@ def test_p2_station_graduation_passes_with_120_good_events_and_trips_circuit_bre
     assert tripped["circuit_breaker_triggered"] is True
     assert tripped["graduated"] is False
     assert tripped["deployment_mode"] == "SHADOW_ONLY"
+
+
+def test_p2_multi_bucket_same_station_day_counts_as_one_independent_event() -> None:
+    # 1 station-day (ZSPD 2026-12-30) with 8 distinct temperature-bucket market_ids must count as 1 event
+    same_day_buckets = [
+        {
+            "market_family": "station_temperature",
+            "event_id": "1629805",
+            "station_id": "ZSPD",
+            "market_id": f"808557{i}",
+            "target_date": "2026-12-30",
+            "timestamp": f"2026-12-29T12:0{i}:00Z",
+            "hours_to_expiry": 16.0,
+            "model_probability": 0.90 if i == 5 else 0.10,
+            "market_probability": 0.60 if i == 5 else 0.40,
+            "outcome": "YES" if i == 5 else "NO",
+        }
+        for i in range(8)
+    ]
+    res = evaluate_family_graduation_and_breaker(same_day_buckets, market_family="station_temperature")
+    assert res["independent_event_count"] == 1
+    assert res["graduated"] is False
+    assert res["deployment_mode"] == "SHADOW_ONLY"

@@ -1,19 +1,50 @@
-schema_version: station_oracle_spec.v1
+schema_version: station_oracle_spec.v2
 updated_at: "2026-12-29"
+rounding_mode_enum:
+  - half_towards_pos_inf     # Polymarket exact rule: half rounded UP toward +inf (-8.5 -> -8, 12.5 -> 13)
+  - half_away_from_zero      # Standard Decimal ROUND_HALF_UP (-8.5 -> -9, 12.5 -> 13)
+  - none_0.1c_exact          # Exact 0.1C comparison without integer rounding (HKO Daily Extract)
+
 stations:
   ZSPD:
     station_name: "Shanghai Pudong International Airport"
     verification_status: "VERIFIED_ORACLE"
     contract_verified_date: "2026-12-29"
+    contract_evidence:
+      event_id: "1624090"
+      slug: "highest-temperature-in-shanghai-on-december-29-2026"
+      sample_market_id: "8066299"
     primary_source: "https://aviationweather.gov/api/data/metar?ids=ZSPD&format=raw"
     fallback_source: "https://www.wunderground.com/history/daily/cn/shanghai/ZSPD"
     exclude_speci: true
     precision_priority:
       - "t_group_0.1c"
       - "body_integer_1c"
-    rounding_mode: "POLYMARKET_HALF_TOWARDS_POS_INF"
+    rounding_mode: "half_towards_pos_inf"
     unit: "celsius"
     tz_name: "Asia/Shanghai"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  KLGA:
+    station_name: "New York LaGuardia Airport"
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-29"
+    contract_evidence:
+      event_id: "1629801"
+      slug: "highest-temperature-in-nyc-on-december-30-2026"
+      sample_market_id: "8087418"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=KLGA&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/us/ny/new-york-city/KLGA"
+    exclude_speci: true
+    precision_priority:
+      - "t_group_0.1c"
+      - "body_integer_1c"
+    conversion_formula: "F = C * 9 / 5 + 32"
+    rounding_mode: "half_towards_pos_inf"
+    unit: "fahrenheit"
+    tz_name: "America/New_York"
     lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
     peak_window_local_hours: [11, 17]
     max_missing_peak_hours: 2
@@ -21,32 +52,20 @@ stations:
   HKO:
     station_name: "Hong Kong Observatory"
     verification_status: "UNVERIFIED_ORACLE"
-    contract_verified_date: null
-    primary_source: "https://www.hko.gov.hk/"
-    fallback_source: "https://aviationweather.gov/api/data/metar?ids=VHHH&format=raw"
+    contract_verified_date: "2026-12-29"
+    contract_evidence:
+      event_id: "1624087"
+      slug: "highest-temperature-in-hong-kong-on-december-29-2026"
+      sample_market_id: "8066282"
+    unverified_reason: "Contract uses HKO Daily Extract Absolute Daily Max (0.1C) with no AWC/VHHH METAR fallback; dedicated HKO fetcher not yet implemented."
+    primary_source: "https://www.weather.gov.hk/en/cis/climat.htm"
+    fallback_source: null
     exclude_speci: true
     precision_priority:
-      - "official_daily_extract"
-    rounding_mode: "POLYMARKET_HALF_TOWARDS_POS_INF"
+      - "hko_daily_extract_0.1c"
+    rounding_mode: "none_0.1c_exact"
     unit: "celsius"
     tz_name: "Asia/Hong_Kong"
-    lock_trigger: "official_daily_extract_publish"
-    peak_window_local_hours: [11, 17]
-    max_missing_peak_hours: 2
-
-  KLGA:
-    station_name: "New York LaGuardia Airport"
-    verification_status: "UNVERIFIED_ORACLE"
-    contract_verified_date: null
-    primary_source: "https://aviationweather.gov/api/data/metar?ids=KLGA&format=raw"
-    fallback_source: "https://www.wunderground.com/history/daily/us/ny/new-york-city/KLGA"
-    exclude_speci: true
-    precision_priority:
-      - "t_group_0.1c"
-      - "body_integer_1c"
-    rounding_mode: "POLYMARKET_HALF_TOWARDS_POS_INF"
-    unit: "fahrenheit"
-    tz_name: "America/New_York"
-    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    lock_trigger: "hko_initial_daily_extract_publish_or_7d_2359_et"
     peak_window_local_hours: [11, 17]
     max_missing_peak_hours: 2
