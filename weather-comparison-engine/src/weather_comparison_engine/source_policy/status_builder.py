@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import Counter
 from datetime import datetime, timezone
@@ -108,7 +109,9 @@ class SourcePolicyStatusBuilder:
         out = Path(path or SOURCE_POLICY_STATUS_JSON)
         out.parent.mkdir(parents=True, exist_ok=True)
         payload = self.build()
-        out.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, out)
         return out
 
 
@@ -154,15 +157,15 @@ def _default_source_inputs() -> dict[str, dict[str, Any]]:
         },
         "wunderground_station": {
             "path": WORKSPACE_DIR / "weather-dashboard" / "data" / "outputs" / "wunderground_shanghai_snapshot.json",
-            "timestamp_keys": ("updated_at", "generated_at", "timestamp", "observed_at"),
+            "timestamp_keys": ("observed_at", "updated_at", "generated_at", "timestamp", "fetched_at"),
         },
         "metar": {
             "path": WORKSPACE_DIR / "weather-dashboard" / "data" / "outputs" / "wunderground_shanghai_snapshot.json",
-            "timestamp_keys": ("updated_at", "generated_at", "timestamp", "observed_at"),
+            "timestamp_keys": ("observed_at", "observed_valid_time", "updated_at", "generated_at", "timestamp"),
         },
         "official_obs": {
             "path": OFFICIAL_HISTORY_JSONL,
-            "timestamp_keys": ("generated_at", "timestamp", "updated_at", "observed_at"),
+            "timestamp_keys": ("updated_at", "generated_at", "timestamp", "observed_at", "source_timestamp"),
         },
         "climate_index_source": {
             "path": WORKSPACE_DIR / "weather-rules-research" / "data" / "outputs" / "global_temperature_index_snapshot.json",

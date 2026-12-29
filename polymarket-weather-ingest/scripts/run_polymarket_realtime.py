@@ -30,15 +30,20 @@ PINNED_MARKET_FAMILY = os.getenv("PINNED_MARKET_FAMILY") or None
 if PINNED_MARKET_FAMILY == "all":
     PINNED_MARKET_FAMILY = None
 USE_DISCOVERY_CACHE_FALLBACK = os.getenv("USE_DISCOVERY_CACHE_FALLBACK", "1") != "0"
-GAMMA_FALLBACK_REFRESH_SECONDS = int(os.getenv("GAMMA_FALLBACK_REFRESH_SECONDS", "45"))
+# Must stay below the polymarket_clob fresh threshold (30s) in the source policy
+# registry; quiet markets emit no WS events, so this real Gamma refresh is what
+# keeps updated_at honest and prevents healthy/degraded flapping.
+GAMMA_FALLBACK_REFRESH_SECONDS = int(os.getenv("GAMMA_FALLBACK_REFRESH_SECONDS", "20"))
 
 
 def write_json(path: Path, payload) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(
         json.dumps(payload, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+    os.replace(tmp, path)
 
 
 def read_json(path: Path) -> object | None:

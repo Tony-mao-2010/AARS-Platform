@@ -1412,6 +1412,7 @@ def _load_wunderground_cache() -> dict | None:
 def _refresh_wunderground_cache(target_date: str | None) -> dict:
     payload = _cached_wunderground_shanghai(target_date)
     payload["fetched_at"] = datetime.now(timezone.utc).isoformat()
+    payload["updated_at"] = payload["fetched_at"]
     payload["source_mode"] = "Manual refresh"
     _save_json_payload(WUNDERGROUND_SHANGHAI_CACHE_JSON, payload)
     return payload

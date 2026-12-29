@@ -127,3 +127,19 @@ def test_write_json_if_not_older_blocks_backward_overwrite_same_market(tmp_path:
     assert module._write_json_if_not_older(target, other) is True
     assert json.loads(target.read_text(encoding="utf-8"))["market_id"] == "678686"
 
+
+
+def test_gamma_fallback_default_stays_below_clob_fresh_threshold(monkeypatch) -> None:
+    monkeypatch.delenv("GAMMA_FALLBACK_REFRESH_SECONDS", raising=False)
+    module = load_script_module()
+    # polymarket_clob fresh threshold in the source policy registry is 30s.
+    assert 0 < module.GAMMA_FALLBACK_REFRESH_SECONDS < 30
+
+
+def test_write_json_is_atomic_and_leaves_no_tmp(tmp_path) -> None:
+    module = load_script_module()
+    target = tmp_path / "out.json"
+    module.write_json(target, {"a": 1})
+    module.write_json(target, {"a": 2})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 2}
+    assert [p.name for p in tmp_path.iterdir()] == ["out.json"]

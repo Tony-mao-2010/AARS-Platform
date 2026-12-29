@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -24,10 +25,12 @@ class MonitoringStatusBuilder:
     def write(self, path: str | Path, worker_specs: list[dict]) -> Path:
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(
+        tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+        tmp.write_text(
             json.dumps(self.build(worker_specs), indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+        os.replace(tmp, out)
         return out
 
     def _build_worker_status(self, spec: dict) -> dict:

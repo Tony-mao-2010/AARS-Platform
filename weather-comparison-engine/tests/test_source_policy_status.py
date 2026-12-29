@@ -139,3 +139,55 @@ def test_source_policy_glob_skips_empty_unrelated_files(tmp_path: Path) -> None:
     assert source["freshness_status"] == "fresh"
     assert source["observed_path"] == str(valid_alert)
 
+
+def test_source_policy_metar_uses_observed_at_before_updated_at(tmp_path: Path) -> None:
+    from weather_comparison_engine.source_policy.status_builder import _default_source_inputs
+
+    metar_path = tmp_path / "wunderground_shanghai_snapshot.json"
+    metar_path.write_text(
+        json.dumps(
+            {
+                "observed_at": "2026-12-29T01:00:00+00:00",
+                "updated_at": "2026-12-29T02:55:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    registry_path = tmp_path / "source_policy_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "source_policy_registry.v1",
+                "sources": [
+                    {
+                        "source_name": "metar",
+                        "source_type": "observation_realtime",
+                        "primary_use": "station observation",
+                        "trigger_mode": "poll",
+                        "write_interval": "1-5m",
+                        "fresh_threshold": "90m",
+                        "stale_threshold": "3h",
+                        "priority_level": "high",
+                        "fallback_policy": "fallback",
+                        "status": "active",
+                        "version": "v1",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    metar_input = dict(_default_source_inputs()["metar"])
+    metar_input["path"] = metar_path
+    payload = SourcePolicyStatusBuilder(
+        now=datetime(2026, 12, 29, 3, 0, tzinfo=timezone.utc),
+        registry_path=registry_path,
+        source_inputs={"metar": metar_input},
+    ).build()
+
+    source = payload["sources"][0]
+    assert source["observed_at"] == "2026-12-29T01:00:00+00:00"
+    assert source["freshness_status"] == "stale"
+    assert source["status_reason"] == "past_fresh_threshold"
