@@ -1,0 +1,20 @@
+{
+  "current": {
+    "version": "omb-003e-review",
+    "local_source_base_commit": "e01610304dda467f2b15f2685b5435f09a35215a",
+    "local_source_state": "includes operator-presence working tree changes",
+    "status": "BLOCKED_REVIEW_CANDIDATE",
+    "original_local_automated_tests_passed": 344
+  },
+  "history": [
+    {
+      "version": "omb-003e-review",
+      "local_source_base_commit": "e01610304dda467f2b15f2685b5435f09a35215a",
+      "local_source_state": "includes operator-presence working tree changes",
+      "status": "BLOCKED_REVIEW_CANDIDATE",
+      "original_local_automated_tests_passed": 344
+    }
+  ],
+  "publication_scope": "Source, tests, reviewed design contracts and synthetic fixture. The public tree has separate Git history and excludes local runtime evidence.",
+  "source_exception_accepted": true
+}
