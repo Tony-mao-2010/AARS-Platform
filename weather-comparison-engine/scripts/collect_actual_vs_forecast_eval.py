@@ -180,6 +180,7 @@ def collect_evaluation(
 
     giss = _read_json(rules_dir / "global_temperature_index_snapshot.json") or {}
     sea_ice = _read_json(rules_dir / "sea_ice_extent_snapshot.json") or {}
+    zspd_taf_bias = _read_json(rules_dir / "zspd_taf_bias_snapshot.json") or {}
     forecast_rt = _read_json(rules_dir / "forecast_realtime_snapshot.json") or {}
     official_summary = _read_json(rules_dir / "official_label_summary.json") or {}
     station_records = _read_json(rules_dir / "station_settlement_records.json") or []
@@ -250,6 +251,17 @@ def collect_evaluation(
             "updated_at": sea_ice.get("updated_at") or sea_ice.get("timestamp"),
             "min_extent": sea_ice.get("min_extent") or sea_ice.get("minimum_extent"),
             "latest_extent": sea_ice.get("latest_extent") or sea_ice.get("value"),
+        },
+        "zspd_taf_bias": {
+            "source_file": "zspd_taf_bias_snapshot.json",
+            "updated_at": zspd_taf_bias.get("updated_at"),
+            "rolling_7d_bias": {
+                k: (zspd_taf_bias.get("rolling_7d_bias") or {}).get(k)
+                for k in ("days_evaluated", "mean_bias_c", "mae_c", "exact_hit_rate", "within_1c_hit_rate")
+            },
+            "source_divergence_detected": zspd_taf_bias.get("source_divergence_detected"),
+            "advisory_note": zspd_taf_bias.get("advisory_note"),
+            "forward_outlook": zspd_taf_bias.get("forward_outlook") or [],
         },
         "official_label_summary": official_summary,
         "station_settlement_record_count": len(station_records) if isinstance(station_records, list) else 0,

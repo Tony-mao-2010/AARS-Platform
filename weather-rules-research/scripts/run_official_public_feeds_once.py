@@ -14,10 +14,11 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from weather_rules_research.climate_index import NasaGissTemperatureFetcher
-from weather_rules_research.official_obs import MetarStationFetcher
+from weather_rules_research.official_obs import MetarStationFetcher, ZspdTafBiasFetcher
 from weather_rules_research.sea_ice import NsidcSeaIceFetcher
 from weather_rules_research.settings import (
     GLOBAL_TEMPERATURE_INDEX_JSON,
+    OUTPUT_DIR,
     SEA_ICE_EXTENT_JSON,
     WORKSPACE_ROOT,
 )
@@ -32,6 +33,12 @@ DEFAULT_ZSPD_METAR_JSON = Path(
             / "outputs"
             / "wunderground_shanghai_snapshot.json"
         ),
+    )
+)
+DEFAULT_ZSPD_TAF_BIAS_JSON = Path(
+    os.getenv(
+        "ZSPD_TAF_BIAS_SNAPSHOT_JSON",
+        str(OUTPUT_DIR / "zspd_taf_bias_snapshot.json"),
     )
 )
 
@@ -110,6 +117,28 @@ async def run_once(*, strict: bool = False) -> tuple[dict[str, Any], int]:
         results["zspd_metar"] = {
             "status": "error",
             "output_path": str(DEFAULT_ZSPD_METAR_JSON),
+            "error": str(exc),
+        }
+        fail_count += 1
+
+    try:
+        taf_bias_snapshot = await ZspdTafBiasFetcher().fetch_snapshot()
+        _write_json(DEFAULT_ZSPD_TAF_BIAS_JSON, taf_bias_snapshot)
+        rb = taf_bias_snapshot.get("rolling_7d_bias") or {}
+        results["zspd_taf_bias"] = {
+            "status": "ok",
+            "output_path": str(DEFAULT_ZSPD_TAF_BIAS_JSON),
+            "days_evaluated": rb.get("days_evaluated"),
+            "mean_bias_c": rb.get("mean_bias_c"),
+            "mae_c": rb.get("mae_c"),
+            "within_1c_hit_rate": rb.get("within_1c_hit_rate"),
+            "source_divergence_detected": taf_bias_snapshot.get("source_divergence_detected"),
+        }
+        ok_count += 1
+    except Exception as exc:
+        results["zspd_taf_bias"] = {
+            "status": "error",
+            "output_path": str(DEFAULT_ZSPD_TAF_BIAS_JSON),
             "error": str(exc),
         }
         fail_count += 1
