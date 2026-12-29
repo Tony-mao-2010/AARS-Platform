@@ -143,3 +143,19 @@ def test_write_json_is_atomic_and_leaves_no_tmp(tmp_path) -> None:
     module.write_json(target, {"a": 2})
     assert json.loads(target.read_text(encoding="utf-8")) == {"a": 2}
     assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
+
+
+def test_extract_location_name_strips_threshold_clause() -> None:
+    module = load_script_module()
+    assert (
+        module.extract_location_name(
+            "Will the highest temperature in Jinan be 15°C or below on May 20?"
+        )
+        == "Jinan"
+    )
+    assert (
+        module.extract_location_name(
+            "Will the highest temperature in New York City reach 90°F on July 4?"
+        )
+        == "New York City"
+    )

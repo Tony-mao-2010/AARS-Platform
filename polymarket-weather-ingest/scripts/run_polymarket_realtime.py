@@ -362,13 +362,19 @@ def extract_location_name(question: str | None) -> str:
         return "UNKNOWN"
 
     lower = question.lower()
-    if " in " in lower and " on " in lower:
-        try:
-            start = lower.index(" in ") + 4
-            end = lower.index(" on ")
-            return question[start:end].strip()
-        except ValueError:
-            return "UNKNOWN"
+    if " in " in lower:
+        start = lower.index(" in ") + 4
+        tail = question[start:]
+        tail_lower = tail.lower()
+        stop_tokens = (" be ", " reach ", " exceed ", " drop ", " fall ", " rise ", " on ", " before ", "?")
+        end = len(tail)
+        for token in stop_tokens:
+            idx = tail_lower.find(token)
+            if idx != -1 and idx < end:
+                end = idx
+        candidate = tail[:end].strip(" ,.?")
+        if candidate:
+            return candidate
 
     return "UNKNOWN"
 
