@@ -1,0 +1,52 @@
+schema_version: station_oracle_spec.v1
+updated_at: "2026-12-29"
+stations:
+  ZSPD:
+    station_name: "Shanghai Pudong International Airport"
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-29"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=ZSPD&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/cn/shanghai/ZSPD"
+    exclude_speci: true
+    precision_priority:
+      - "t_group_0.1c"
+      - "body_integer_1c"
+    rounding_mode: "POLYMARKET_HALF_TOWARDS_POS_INF"
+    unit: "celsius"
+    tz_name: "Asia/Shanghai"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  HKO:
+    station_name: "Hong Kong Observatory"
+    verification_status: "UNVERIFIED_ORACLE"
+    contract_verified_date: null
+    primary_source: "https://www.hko.gov.hk/"
+    fallback_source: "https://aviationweather.gov/api/data/metar?ids=VHHH&format=raw"
+    exclude_speci: true
+    precision_priority:
+      - "official_daily_extract"
+    rounding_mode: "POLYMARKET_HALF_TOWARDS_POS_INF"
+    unit: "celsius"
+    tz_name: "Asia/Hong_Kong"
+    lock_trigger: "official_daily_extract_publish"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  KLGA:
+    station_name: "New York LaGuardia Airport"
+    verification_status: "UNVERIFIED_ORACLE"
+    contract_verified_date: null
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=KLGA&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/us/ny/new-york-city/KLGA"
+    exclude_speci: true
+    precision_priority:
+      - "t_group_0.1c"
+      - "body_integer_1c"
+    rounding_mode: "POLYMARKET_HALF_TOWARDS_POS_INF"
+    unit: "fahrenheit"
+    tz_name: "America/New_York"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2

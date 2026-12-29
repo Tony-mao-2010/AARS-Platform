@@ -4,24 +4,32 @@ import asyncio
 import json
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scripts.bridge_weather_to_omb import (
     OMB_ROOT,
     build_desired_tasks,
+    compute_proposal_id,
     load_weather_snapshot,
     sync_weather_to_omb,
 )
 
 
-def _write_sample_weather_outputs(outputs_dir: Path, *, gap: float = 3.0) -> None:
+def _write_sample_weather_outputs(
+    outputs_dir: Path,
+    *,
+    gap: float = 3.0,
+    edge: float = 0.10,
+    overall_status: str = "degraded",
+) -> None:
     outputs_dir.mkdir(parents=True, exist_ok=True)
     (outputs_dir / "gate_stack_api.json").write_text(
         json.dumps(
             {
                 "schema_version": "gate_stack_api.v1",
                 "generated_at": "2026-12-29T06:40:00+00:00",
-                "overall_status": "degraded",
+                "overall_status": overall_status,
                 "can_execute": False,
                 "severity": "medium",
                 "primary_block_reason": "execution_gateway_blocked",
@@ -76,6 +84,8 @@ def _write_sample_weather_outputs(outputs_dir: Path, *, gap: float = 3.0) -> Non
                     "market_band": "top_4",
                     "band_scheme": "global_temperature_index_ordinal",
                     "band_distance": gap,
+                    "confidence_adjusted_gap": gap,
+                    "edge": edge,
                     "comparison_status": "strong_divergence",
                     "action_hint": "manual_advisory_only",
                     "rule_status": "matched",
@@ -89,43 +99,76 @@ def _write_sample_weather_outputs(outputs_dir: Path, *, gap: float = 3.0) -> Non
     )
 
 
-def test_build_desired_tasks_bounds_and_metadata(tmp_path: Path) -> None:
+def test_build_desired_tasks_bounds_and_deterministic_proposal_id(tmp_path: Path) -> None:
     _write_sample_weather_outputs(tmp_path)
     snapshot = load_weather_snapshot(tmp_path)
-    tasks = build_desired_tasks(snapshot)
+    t0 = datetime(2026, 12, 29, 14, 0, 0, tzinfo=timezone.utc)
+    tasks = build_desired_tasks(snapshot, now_utc=t0)
 
     assert len(tasks) == 2
-    assert tasks[0]["purpose"] == "CATALOG_METADATA"
-    assert tasks[1]["purpose"] == "CATALOG_METADATA"
     for item in tasks:
+        assert item["purpose"] == "CATALOG_METADATA"
         assert 1 <= len(item["title"]) <= 200
         assert len(item["description"]) <= 4000
-        assert 0 <= item["priority"] <= 5
+        assert len(item["proposal_id"]) == 64
         assert "apiKey" not in item["description"]
 
+    pid1 = compute_proposal_id(
+        market_id="678689", bucket="top_1", side="NO", limit_price=0.001,
+        max_size=0.0, model_version="aars-p1.1", regime_flag="strong_divergence",
+        expires_at_utc="2026-12-29T14:10:00+00:00",
+    )
+    pid2 = compute_proposal_id(
+        market_id="678689", bucket="top_1", side="NO", limit_price=0.001,
+        max_size=0.0, model_version="aars-p1.1", regime_flag="strong_divergence",
+        expires_at_utc="2026-12-29T14:10:00+00:00",
+    )
+    assert pid1 == pid2
 
-def test_sync_weather_to_omb_creates_and_idempotently_updates_via_stdio_mcp(tmp_path: Path) -> None:
+
+def test_event_driven_sync_skips_cooldown_and_emits_on_gate_or_edge_shift(tmp_path: Path) -> None:
     weather_dir = tmp_path / "weather_outputs"
-    _write_sample_weather_outputs(weather_dir, gap=3.0)
+    _write_sample_weather_outputs(weather_dir, edge=0.10, overall_status="degraded")
 
     devdata_base = OMB_ROOT / ".devdata"
     devdata_base.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="weather-bridge-test-", dir=devdata_base) as data_root_str:
         data_root = Path(data_root_str)
+        t0 = datetime(2026, 12, 29, 14, 0, 0, tzinfo=timezone.utc)
 
-        first = asyncio.run(sync_weather_to_omb(weather_dir, data_root, python_executable=sys.executable))
+        # 1. Initial sync creates both tasks with immutable proposal_id
+        first = asyncio.run(
+            sync_weather_to_omb(weather_dir, data_root, python_executable=sys.executable, now_utc=t0)
+        )
         assert first["mcp_tools_count"] == 9
-        assert first["total_omb_tasks"] == 2
+        assert first["emitted_count"] == 2
         assert first["execution_authorized"] is False
         assert [a["action"] for a in first["actions"]] == ["created", "created"]
-        assert all(a["state"] == "DRAFT" for a in first["actions"])
-        assert all(a["execution_authorized"] is False for a in first["actions"])
 
-        # Second sync with changed gap should update in place without creating duplicates
-        _write_sample_weather_outputs(weather_dir, gap=2.0)
-        second = asyncio.run(sync_weather_to_omb(weather_dir, data_root, python_executable=sys.executable))
-        assert second["total_omb_tasks"] == 2
-        assert [a["action"] for a in second["actions"]] == ["updated", "updated"]
-        assert second["actions"][0]["task_id"] == first["actions"][0]["task_id"]
-        assert second["actions"][0]["version"] > first["actions"][0]["version"]
-        assert (data_root / "last_sync_summary.json").exists()
+        # 2. 60s later with no gate transition -> skipped by 15m cooldown (zero churn)
+        second = asyncio.run(
+            sync_weather_to_omb(
+                weather_dir,
+                data_root,
+                python_executable=sys.executable,
+                now_utc=t0 + timedelta(seconds=60),
+            )
+        )
+        assert second["emitted_count"] == 0
+        assert all(a["action"] == "skipped_event_filter" for a in second["actions"])
+
+        # 3. 16m later with >=3pp edge shift -> emits update for market only
+        _write_sample_weather_outputs(weather_dir, edge=0.15, overall_status="degraded")
+        third = asyncio.run(
+            sync_weather_to_omb(
+                weather_dir,
+                data_root,
+                python_executable=sys.executable,
+                now_utc=t0 + timedelta(minutes=16),
+            )
+        )
+        assert third["emitted_count"] == 1
+        updated = [a for a in third["actions"] if a["action"] == "updated"]
+        assert len(updated) == 1
+        assert updated[0]["reason"] == "edge_shift_ge_3pp"
+        assert updated[0]["execution_authorized"] is False

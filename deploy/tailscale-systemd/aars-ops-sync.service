@@ -1,0 +1,8 @@
+[Unit]
+Description=AARS Ops Sync One-Shot Cycle (Feeds, Feature Store, Validation, Gate Stack)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/AARS-Platform
+ExecStart=/bin/bash -c 'VENV=/opt/AARS-Platform/.venv/bin; env -C weather-rules-research "$VENV/python" scripts/run_official_public_feeds_once.py && env -C weather-rules-research "$VENV/python" scripts/run_official_label_store.py && env -C weather-rules-research "$VENV/python" scripts/run_resolver_once.py && env -C weather-comparison-engine "$VENV/weather-comparison-engine" build-feature-store && env -C weather-comparison-engine "$VENV/python" scripts/run_model_validation.py && env -C weather-comparison-engine "$VENV/weather-comparison-engine" build-validation-quality && env -C weather-comparison-engine "$VENV/python" scripts/validate_live_schema.py && "$VENV/weather-execution-gateway" check-production-readiness && env -C weather-comparison-engine "$VENV/weather-comparison-engine" build-source-policy-status && env -C weather-comparison-engine "$VENV/weather-comparison-engine" build-monitoring-status && env -C weather-comparison-engine "$VENV/weather-comparison-engine" build-gate-stack-api'

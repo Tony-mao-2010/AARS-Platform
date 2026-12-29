@@ -78,10 +78,13 @@ def test_compute_rolling_station_bias_and_taf_divergence_flag() -> None:
         forward_forecast_payload=fwd_payload,
         fetched_at=datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc),
     )
+    assert snap["best_match_used"] is False
     assert snap["source_divergence_detected"] is True
     day30 = [d for d in snap["forward_outlook"] if d["local_date"] == "2026-12-30"][0]
     assert day30["grid_forecast_max_c"] == 14.0
-    assert day30["bias_corrected_max_c"] == 15.0
+    assert day30["regime_flag"] == "NO_TRADE_REGIME_DIVERGENCE"
+    assert day30["applied_bias_c"] == 0.0
+    assert day30["bias_corrected_max_c"] == 14.0
     assert day30["taf_max_c"] == 12.0
     assert day30["taf_vs_grid_gap_c"] == -2.0
     assert day30["source_divergence_flag"] is True

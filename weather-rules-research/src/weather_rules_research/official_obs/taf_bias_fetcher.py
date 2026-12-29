@@ -199,6 +199,12 @@ def build_taf_bias_snapshot(
     taf_by_date = {e["local_date"]: e["taf_max_c"] for e in taf_entries}
 
     mean_bias = rolling_bias.get("mean_bias_c")
+    n_days = int(rolling_bias.get("days_evaluated") or 0)
+    shrunk_bias = (
+        round(mean_bias * (n_days / (n_days + 15.0)), 3)
+        if mean_bias is not None and n_days > 0
+        else 0.0
+    )
     forward_outlook: list[dict[str, Any]] = []
     any_divergence = False
 
@@ -209,70 +215,109 @@ def build_taf_bias_snapshot(
     )
     if isinstance(fwd_daily, dict):
         times = fwd_daily.get("time") or []
-        maxes = fwd_daily.get("temperature_2m_max") or []
-        mins = fwd_daily.get("temperature_2m_min") or []
+        maxes = (
+            fwd_daily.get("temperature_2m_max_ecmwf_ifs025")
+            or fwd_daily.get("temperature_2m_max")
+            or []
+        )
+        gfs_maxes = fwd_daily.get("temperature_2m_max_gfs_seamless") or []
+        mins = (
+            fwd_daily.get("temperature_2m_min_ecmwf_ifs025")
+            or fwd_daily.get("temperature_2m_min")
+            or []
+        )
+        wind_dirs = (
+            fwd_daily.get("wind_direction_10m_dominant_ecmwf_ifs025")
+            or fwd_daily.get("wind_direction_10m_dominant")
+            or []
+        )
         for idx, dt_str in enumerate(times):
             day = str(dt_str)
-            raw_max = _to_finite_float(maxes[idx]) if idx < len(maxes) else None
+            ecmwf_max = _to_finite_float(maxes[idx]) if idx < len(maxes) else None
+            gfs_max = _to_finite_float(gfs_maxes[idx]) if idx < len(gfs_maxes) else None
+            valid_models = [v for v in (ecmwf_max, gfs_max) if v is not None]
+            raw_max = round(sum(valid_models) / len(valid_models), 2) if valid_models else None
             raw_min = _to_finite_float(mins[idx]) if idx < len(mins) else None
-            corrected_max = (
-                round(raw_max - mean_bias, 2)
-                if raw_max is not None and mean_bias is not None
-                else None
-            )
+            wind_deg = _to_finite_float(wind_dirs[idx]) if idx < len(wind_dirs) else None
             taf_max = taf_by_date.get(day)
             taf_vs_grid_gap = (
                 round(taf_max - raw_max, 2)
                 if taf_max is not None and raw_max is not None
                 else None
             )
+            abs_gap = abs(taf_vs_grid_gap) if taf_vs_grid_gap is not None else 0.0
+            if taf_vs_grid_gap is not None and abs_gap >= 2.0:
+                regime_flag = "NO_TRADE_REGIME_DIVERGENCE"
+                applied_bias = 0.0
+            elif taf_vs_grid_gap is not None and abs_gap >= divergence_threshold_c:
+                regime_flag = "DIVERGENCE_CAUTION"
+                applied_bias = shrunk_bias
+            else:
+                regime_flag = "ALIGNED"
+                applied_bias = shrunk_bias
+
+            corrected_max = (
+                round(raw_max - applied_bias, 2) if raw_max is not None else None
+            )
             taf_vs_corrected_gap = (
                 round(taf_max - corrected_max, 2)
                 if taf_max is not None and corrected_max is not None
                 else None
             )
-            divergent = (
-                taf_vs_grid_gap is not None and abs(taf_vs_grid_gap) >= divergence_threshold_c
-            )
+            divergent = regime_flag != "ALIGNED"
             if divergent:
                 any_divergence = True
             forward_outlook.append(
                 {
                     "local_date": day,
+                    "provider_models": ["ecmwf_ifs025", "gfs_seamless"] if gfs_max is not None else ["ecmwf_ifs025"],
+                    "ecmwf_ifs025_max_c": round(ecmwf_max, 1) if ecmwf_max is not None else None,
+                    "gfs_seamless_max_c": round(gfs_max, 1) if gfs_max is not None else None,
                     "grid_forecast_max_c": round(raw_max, 1) if raw_max is not None else None,
                     "grid_forecast_min_c": round(raw_min, 1) if raw_min is not None else None,
+                    "wind_direction_deg": round(wind_deg, 1) if wind_deg is not None else None,
+                    "shrunk_bias_c": shrunk_bias,
+                    "applied_bias_c": applied_bias,
                     "bias_corrected_max_c": corrected_max,
                     "taf_max_c": taf_max,
                     "taf_vs_grid_gap_c": taf_vs_grid_gap,
                     "taf_vs_corrected_gap_c": taf_vs_corrected_gap,
+                    "regime_flag": regime_flag,
                     "source_divergence_flag": divergent,
                 }
             )
 
     return {
-        "schema_version": "station_taf_bias_snapshot.v1",
+        "schema_version": "station_taf_bias_snapshot.v2",
         "station_code": station_code,
         "station_name": station_name,
         "updated_at": now_utc.isoformat(),
+        "init_run_utc": now_utc.replace(minute=0, second=0, microsecond=0).isoformat(),
+        "best_match_used": False,
+        "explicit_nwp_models": ["ecmwf_ifs025", "gfs_seamless"],
         "sources": {
             "metar": f"{AVIATION_WEATHER_METAR_URL}?ids={station_code}&hours=168&format=json",
             "taf": f"{AVIATION_WEATHER_TAF_URL}?ids={station_code}&format=json",
-            "historical_forecast": OPEN_METEO_HISTORICAL_FORECAST_URL,
-            "forward_forecast": OPEN_METEO_FORECAST_URL,
+            "historical_forecast": f"{OPEN_METEO_HISTORICAL_FORECAST_URL}?models=ecmwf_ifs025",
+            "forward_forecast": f"{OPEN_METEO_FORECAST_URL}?models=ecmwf_ifs025,gfs_seamless",
         },
         "taf": {
             "issue_time": taf_issue_time,
             "raw_taf": raw_taf,
             "max_temp_entries": taf_entries,
         },
-        "rolling_7d_bias": rolling_bias,
+        "rolling_7d_bias": {
+            **rolling_bias,
+            "shrunk_bias_c": shrunk_bias,
+            "shrinkage_k": 15.0,
+        },
         "forward_outlook": forward_outlook,
         "source_divergence_detected": any_divergence,
         "divergence_threshold_c": divergence_threshold_c,
         "advisory_note": (
-            "TAF and grid forecast diverge by >= threshold; reduce confidence and wait for next run."
+            "TAF and explicit NWP models diverge (>= 1.5C / >= 2.0C hard breaker); do not stack cold bias."
             if any_divergence
-            else "TAF and grid forecast aligned within threshold."
+            else "TAF and explicit NWP models aligned within threshold."
         ),
     }
 
@@ -334,6 +379,7 @@ class ZspdTafBiasFetcher:
                         "start_date": start_date.isoformat(),
                         "end_date": end_date.isoformat(),
                         "daily": "temperature_2m_max",
+                        "models": "ecmwf_ifs025",
                         "timezone": "Asia/Shanghai",
                     },
                 )
@@ -349,7 +395,8 @@ class ZspdTafBiasFetcher:
                     params={
                         "latitude": self.latitude,
                         "longitude": self.longitude,
-                        "daily": "temperature_2m_max,temperature_2m_min",
+                        "daily": "temperature_2m_max,temperature_2m_min,wind_direction_10m_dominant",
+                        "models": "ecmwf_ifs025,gfs_seamless",
                         "timezone": "Asia/Shanghai",
                         "forecast_days": 3,
                     },

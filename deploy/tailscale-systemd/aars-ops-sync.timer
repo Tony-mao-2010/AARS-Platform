@@ -1,0 +1,10 @@
+[Unit]
+Description=Run AARS Ops Sync every 60 seconds
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+Unit=aars-ops-sync.service
+
+[Install]
+WantedBy=timers.target
