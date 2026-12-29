@@ -79,3 +79,51 @@ def test_select_startup_simple_snapshot_uses_existing_priced_snapshot(tmp_path: 
 
     assert selected is not None
     assert selected["market_id"] == "existing_priced"
+
+
+def test_select_fallback_candidates_prefers_current_active_then_family_rank() -> None:
+    module = load_script_module()
+    initial_family_snapshots = {
+        "station_temperature": {
+            "market_id": "2290078",
+            "market_family": "station_temperature",
+            "updated_at": "2026-12-29T01:00:00+00:00",
+        },
+        "global_temperature_index": {
+            "market_id": "678686",
+            "market_family": "global_temperature_index",
+            "updated_at": "2026-12-29T01:00:00+00:00",
+        },
+    }
+    current = {
+        "market_id": "678689",
+        "market_family": "global_temperature_index",
+        "updated_at": "2026-12-29T01:01:00+00:00",
+    }
+    registry_rows = [{"market_id": "678689"}, {"market_id": "678686"}, {"market_id": "2290078"}]
+
+    candidates = module.select_fallback_candidates(
+        initial_family_snapshots=initial_family_snapshots,
+        current_snapshot=current,
+        registry_rows=registry_rows,
+    )
+
+    assert [c["market_id"] for c in candidates] == ["678689", "678686", "2290078"]
+
+
+def test_write_json_if_not_older_blocks_backward_overwrite_same_market(tmp_path: Path) -> None:
+    module = load_script_module()
+    target = tmp_path / "market_realtime_simple.json"
+    newer = {"market_id": "678689", "updated_at": "2026-12-29T01:25:00+00:00", "yes_price": 0.01}
+    older = {"market_id": "678689", "updated_at": "2026-12-29T01:23:00+00:00", "yes_price": 0.02}
+    newest = {"market_id": "678689", "updated_at": "2026-12-29T01:26:00+00:00", "yes_price": 0.03}
+    other = {"market_id": "678686", "updated_at": "2026-12-29T01:20:00+00:00", "yes_price": 0.98}
+
+    assert module._write_json_if_not_older(target, newer) is True
+    assert module._write_json_if_not_older(target, older) is False
+    assert json.loads(target.read_text(encoding="utf-8"))["updated_at"] == "2026-12-29T01:25:00+00:00"
+    assert module._write_json_if_not_older(target, newest) is True
+    assert json.loads(target.read_text(encoding="utf-8"))["updated_at"] == "2026-12-29T01:26:00+00:00"
+    assert module._write_json_if_not_older(target, other) is True
+    assert json.loads(target.read_text(encoding="utf-8"))["market_id"] == "678686"
+

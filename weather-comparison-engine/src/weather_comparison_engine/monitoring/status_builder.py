@@ -97,12 +97,23 @@ def _extract_timestamp(payload: Any) -> datetime | None:
             if parsed is not None:
                 return parsed
     if isinstance(payload, list):
-        parsed_rows = [
-            _parse_iso(item.get("timestamp"))
-            for item in payload
-            if isinstance(item, dict)
-        ]
-        parsed_rows = [row for row in parsed_rows if row is not None]
+        parsed_rows: list[datetime] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            for key in (
+                "updated_at",
+                "timestamp",
+                "generated_at",
+                "created_at",
+                "computed_at",
+                "forecast_snapshot_ref",
+                "market_snapshot_ref",
+            ):
+                parsed = _parse_iso(item.get(key))
+                if parsed is not None:
+                    parsed_rows.append(parsed)
+                    break
         if parsed_rows:
             return max(parsed_rows)
     return None
