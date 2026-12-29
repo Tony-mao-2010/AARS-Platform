@@ -75,3 +75,29 @@ def test_derive_market_band_spec_for_wind_between_range():
     assert spec.lower_threshold == 20.0
     assert spec.upper_threshold == 40.0
     assert spec.unit == "km_h"
+
+
+def test_derive_market_band_spec_for_the_hottest_year_maps_to_top_1():
+    spec = derive_market_band_spec("Will 2026 be the hottest year on record?", 0.983)
+
+    assert spec.scheme == "global_temperature_index_ordinal"
+    assert spec.band == "top_1"
+    assert spec.label == "ordinal_rank_1"
+
+
+def test_derive_market_band_spec_for_unranked_hottest_years_does_not_fabricate_top_3():
+    spec = derive_market_band_spec("Where will 2026 rank among the hottest years?", 0.5)
+
+    assert spec.scheme == "global_temperature_index_ordinal"
+    assert spec.band is None
+
+
+def test_derive_market_band_spec_for_unknown_non_temperature_market_returns_unknown_none():
+    spec = derive_market_band_spec(
+        "Will any Category 5 hurricane make landfall in the US in before 2027?",
+        0.001,
+    )
+
+    assert spec.scheme == "unknown"
+    assert spec.band is None
+    assert spec.label is None
