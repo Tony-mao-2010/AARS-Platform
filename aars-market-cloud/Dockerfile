@@ -6,4 +6,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . /app
 RUN mkdir -p /data
 EXPOSE 8765
-CMD ["python","run_api.py","--db","/data/mil3_market.sqlite","--host","0.0.0.0","--port","8765"]
+CMD ["sh", "-c", "python run_api.py --db \"${AARS_DB:-/data/mil3_market.sqlite}\" --host \"${AARS_HOST:-127.0.0.1}\" --port \"${AARS_PORT:-8765}\""]
