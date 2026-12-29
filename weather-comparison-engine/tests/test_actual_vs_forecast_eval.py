@@ -223,3 +223,23 @@ def test_tc05_atomic_write_leaves_no_tmp_and_no_secret(tmp_path: Path) -> None:
     raw = out.read_text(encoding="utf-8")
     assert "apiKey" not in raw
     assert [p.name for p in out.parent.iterdir()] == ["actual_vs_forecast_eval.json"]
+
+
+def test_tc06_leakage_free_calibrated_ece_below_threshold_clears_high_finding(tmp_path: Path) -> None:
+    mod = _load_module()
+    omb_receipt = _seed_platform_fixture(tmp_path)
+    mv_path = tmp_path / "weather-comparison-engine" / "data" / "outputs" / "model_validation_report.json"
+    mv = json.loads(mv_path.read_text(encoding="utf-8"))
+    mv["calibrated_shadow_evaluation"] = {
+        "method": "walk_forward_platt_l2",
+        "status": "evaluated",
+        "leakage_free": True,
+        "out_of_fold_sample_count": 15,
+        "calibrated_metrics": {"calibration_error": 0.0893, "brier_score": 0.0088},
+    }
+    mv_path.write_text(json.dumps(mv), encoding="utf-8")
+
+    report = mod.collect_evaluation(tmp_path, omb_receipt)
+    finding_ids = {f["id"] for f in report["findings"]}
+    assert "FIND-CALIBRATION-ERROR-HIGH" not in finding_ids
+    assert report["model_validation"]["approved_for_live"] is False

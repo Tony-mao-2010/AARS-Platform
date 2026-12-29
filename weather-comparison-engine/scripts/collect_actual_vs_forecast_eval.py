@@ -121,7 +121,18 @@ def detect_anomalies(
 
     metrics = model_validation.get("validation_metrics") or {}
     ece = metrics.get("calibration_error")
-    if isinstance(ece, (int, float)) and ece > 0.15:
+    cal_shadow = model_validation.get("calibrated_shadow_evaluation") or {}
+    cal_metrics = cal_shadow.get("calibrated_metrics") or {}
+    cal_ece = cal_metrics.get("calibration_error")
+    cal_resolved = (
+        cal_shadow.get("status") == "evaluated"
+        and cal_shadow.get("leakage_free") is True
+        and isinstance(cal_shadow.get("out_of_fold_sample_count"), int)
+        and cal_shadow["out_of_fold_sample_count"] >= 10
+        and isinstance(cal_ece, (int, float))
+        and cal_ece <= 0.15
+    )
+    if isinstance(ece, (int, float)) and ece > 0.15 and not cal_resolved:
         findings.append(
             {
                 "id": "FIND-CALIBRATION-ERROR-HIGH",

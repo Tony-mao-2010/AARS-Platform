@@ -62,8 +62,19 @@ class ShadowProbabilityEngine:
                 reason=f"forecast_market_mismatch:{forecast_market_id}",
             )
 
+        target_band = expected_band or market_band
+        if model_band is None or target_band is None:
+            return self._blocked_state(
+                market_id=market_id,
+                market_snapshot=market_snapshot,
+                resolver_rule=resolver_rule,
+                market_probability=market_probability,
+                confidence=confidence,
+                reason="missing_model_or_target_band",
+            )
+
         support_score, reason = self._support_score(
-            model_band=str(model_band) if model_band is not None else None,
+            model_band=str(model_band),
             market_band=str(market_band) if market_band is not None else None,
             expected_band=str(expected_band) if expected_band is not None else None,
         )

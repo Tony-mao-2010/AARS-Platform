@@ -139,13 +139,9 @@ def _valid_probability(value: object) -> bool:
 
 def _sample_probability(sample: TrainingSample, probability_field: str) -> float | None:
     value = getattr(sample, probability_field, None)
-    if value is not None:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return None
-    fallback = getattr(sample, "model_value", None)
+    if value is None or isinstance(value, bool):
+        return None
     try:
-        return float(fallback) if fallback is not None else None
+        return float(value)
     except (TypeError, ValueError):
         return None
