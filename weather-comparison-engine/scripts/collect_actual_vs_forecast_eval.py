@@ -278,6 +278,7 @@ def collect_evaluation(
             "sample_count": model_val.get("sample_count"),
             "labeled_sample_count": model_val.get("labeled_sample_count"),
             "validation_metrics": model_val.get("validation_metrics"),
+            "calibrated_shadow_evaluation": model_val.get("calibrated_shadow_evaluation"),
         },
         "label_coverage": {
             "status": label_cov.get("status"),

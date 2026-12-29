@@ -548,12 +548,38 @@ async def discover_weather_registry() -> tuple[list[dict], list[dict]]:
     snapshot_builder = MarketSnapshotBuilder()
 
     events: list[dict] = []
+    seen_event_ids: set[str] = set()
+
+    def _extend_unique(batch: list[dict]) -> None:
+        for ev in batch:
+            ev_id = str(ev.get("id") or "")
+            if ev_id and ev_id in seen_event_ids:
+                continue
+            if ev_id:
+                seen_event_ids.add(ev_id)
+            events.append(ev)
+
     try:
+        # Weather-tagged active markets (captures live daily Shanghai/HK/NYC station temperature markets)
+        for order_field in ("volume24hr", "id"):
+            try:
+                tagged = gamma.fetch_active_events_sync(
+                    limit=50,
+                    offset=0,
+                    tag_slug="weather",
+                    order=order_field,
+                    ascending=False,
+                )
+                if isinstance(tagged, list):
+                    _extend_unique(tagged)
+            except Exception as tag_exc:
+                print(f"[discovery] weather-tag ({order_field}) warn: {tag_exc}")
+
         for offset in range(0, DISCOVERY_MAX_OFFSET, DISCOVERY_PAGE_SIZE):
             page = gamma.fetch_active_events_sync(limit=DISCOVERY_PAGE_SIZE, offset=offset)
             if not page:
                 break
-            events.extend(page)
+            _extend_unique(page)
     except Exception as exc:
         if not USE_DISCOVERY_CACHE_FALLBACK:
             raise
@@ -740,6 +766,33 @@ async def gamma_fallback_loop(
                     f"[gamma-fallback] refreshed market_id={refreshed['market_id']} "
                     f"family={refreshed['market_family']} prob={refreshed['market_probability']}"
                 )
+
+            # Also keep station_temperature family snapshot priced & fresh when available
+            station_path = family_simple_path("station_temperature")
+            station_cur = read_json(station_path)
+            station_needs_refresh = (
+                not isinstance(station_cur, dict)
+                or not has_price_payload(station_cur)
+                or (_snapshot_age_seconds(station_path) or 9999) >= max(interval_seconds * 3, 60)
+            )
+            if station_needs_refresh:
+                station_candidates = select_fallback_candidates(
+                    initial_family_snapshots=initial_family_snapshots,
+                    current_snapshot=station_cur if isinstance(station_cur, dict) else None,
+                    registry_rows=rows,
+                    pinned_family="station_temperature",
+                )
+                for candidate in station_candidates[:6]:
+                    if candidate.get("market_family") != "station_temperature":
+                        continue
+                    fetched_st = await asyncio.to_thread(_fetch_gamma_market_snapshot, candidate)
+                    if fetched_st is not None and has_price_payload(fetched_st):
+                        _write_json_if_not_older(station_path, fetched_st)
+                        print(
+                            f"[gamma-fallback] refreshed station_temperature "
+                            f"market_id={fetched_st['market_id']} prob={fetched_st['market_probability']}"
+                        )
+                        break
         except asyncio.CancelledError:
             raise
         except Exception as exc:

@@ -7,14 +7,28 @@ class GammaClient:
     def __init__(self, base_url: str = "https://gamma-api.polymarket.com") -> None:
         self.base_url = base_url.rstrip("/")
 
-    def fetch_active_events_sync(self, limit: int = 20, offset: int = 0) -> list[dict]:
+    def fetch_active_events_sync(
+        self,
+        limit: int = 20,
+        offset: int = 0,
+        *,
+        tag_slug: str | None = None,
+        order: str | None = None,
+        ascending: bool | None = None,
+    ) -> list[dict]:
         url = f"{self.base_url}/events"
-        params = {
+        params: dict[str, object] = {
             "active": "true",
             "closed": "false",
             "limit": limit,
             "offset": offset,
         }
+        if tag_slug:
+            params["tag_slug"] = tag_slug
+        if order:
+            params["order"] = order
+        if ascending is not None:
+            params["ascending"] = "true" if ascending else "false"
         with httpx.Client(timeout=20) as client:
             resp = client.get(url, params=params)
             resp.raise_for_status()
