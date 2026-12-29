@@ -61,18 +61,46 @@ def load_oracle_spec(
     }
 
 
-def round_polymarket_celsius(value: Decimal | str | float | int) -> int:
-    """Round to nearest whole degree with exact half rounded UP toward +infinity.
+SUPPORTED_ROUNDING_MODES = frozenset({"half_towards_pos_inf", "half_away_from_zero", "none_0.1c_exact"})
 
-    Matches Polymarket official rule examples verbatim:
-      13.9 -> 14, 17.4 -> 17, 16.5 -> 17, 12.5 -> 13, 13.5 -> 14, -1.7 -> -2, -8.5 -> -8.
-    Uses Decimal exclusively (never Python's banker's round()).
+
+def round_by_oracle_mode(
+    value: Decimal | str | float | int,
+    rounding_mode: str = "half_towards_pos_inf",
+) -> int:
+    """Round using an explicit OracleSpec rounding_mode (never Python's banker's round()).
+
+    - half_towards_pos_inf: exact Polymarket rule (-8.5 -> -8, -1.7 -> -2, 12.5 -> 13, 13.5 -> 14)
+    - half_away_from_zero : standard Decimal ROUND_HALF_UP (-8.5 -> -9, 12.5 -> 13)
     """
     dec = value if isinstance(value, Decimal) else Decimal(str(value))
-    if dec >= 0:
+    if rounding_mode == "half_away_from_zero":
         return int(dec.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    # For negative numbers, floor(dec + 0.5) rounds -8.5 -> -8 and -1.7 -> -2
-    return int((dec + Decimal("0.5")).to_integral_value(rounding=ROUND_FLOOR))
+    if rounding_mode == "half_towards_pos_inf":
+        if dec >= 0:
+            return int(dec.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        return int((dec + Decimal("0.5")).to_integral_value(rounding=ROUND_FLOOR))
+    raise ValueError(f"Unsupported integer rounding_mode: {rounding_mode!r}")
+
+
+def round_polymarket_celsius(value: Decimal | str | float | int) -> int:
+    """Round to nearest whole degree using Polymarket's half_towards_pos_inf rule."""
+    return round_by_oracle_mode(value, rounding_mode="half_towards_pos_inf")
+
+
+def convert_and_round_oracle_temp(
+    temp_c: Decimal | str | float | int,
+    *,
+    unit: str = "celsius",
+    rounding_mode: str = "half_towards_pos_inf",
+) -> int:
+    """Convert METAR Celsius to target OracleSpec unit (e.g. KLGA F = C * 9/5 + 32) and round."""
+    dec_c = temp_c if isinstance(temp_c, Decimal) else Decimal(str(temp_c))
+    if unit.lower() == "fahrenheit":
+        val = (dec_c * Decimal("9") / Decimal("5")) + Decimal("32")
+    else:
+        val = dec_c
+    return round_by_oracle_mode(val, rounding_mode=rounding_mode)
 
 
 def parse_raw_metar_line(
@@ -231,29 +259,33 @@ def reconcile_dual_track_settlement(
             "gamma_bucket_c": gamma_winning_bucket_c,
         }
 
-    physical_bucket_c = round_polymarket_celsius(physical_max_c)
+    physical_bucket = convert_and_round_oracle_temp(
+        physical_max_c,
+        unit=str(oracle_spec.get("unit") or "celsius"),
+        rounding_mode=str(oracle_spec.get("rounding_mode") or "half_towards_pos_inf"),
+    )
     if gamma_winning_bucket_c is None:
         return {
             "label_status": "PENDING_GAMMA_SETTLEMENT",
             "eligible_for_training": False,
             "reason": "gamma_settlement_not_yet_final",
-            "physical_bucket_c": physical_bucket_c,
+            "physical_bucket_c": physical_bucket,
             "gamma_bucket_c": None,
         }
 
-    if physical_bucket_c == int(gamma_winning_bucket_c):
+    if physical_bucket == int(gamma_winning_bucket_c):
         return {
             "label_status": "VERIFIED_LABEL",
             "eligible_for_training": True,
             "reason": "physical_and_gamma_matched",
-            "physical_bucket_c": physical_bucket_c,
+            "physical_bucket_c": physical_bucket,
             "gamma_bucket_c": int(gamma_winning_bucket_c),
         }
 
     return {
         "label_status": "QUARANTINED_ORACLE_MISMATCH",
         "eligible_for_training": False,
-        "reason": f"physical={physical_bucket_c}C_vs_gamma={gamma_winning_bucket_c}C",
-        "physical_bucket_c": physical_bucket_c,
+        "reason": f"physical={physical_bucket}_vs_gamma={gamma_winning_bucket_c}",
+        "physical_bucket_c": physical_bucket,
         "gamma_bucket_c": int(gamma_winning_bucket_c),
     }

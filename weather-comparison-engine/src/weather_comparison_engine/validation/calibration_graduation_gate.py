@@ -114,7 +114,11 @@ def horizon_bucket(hours_to_expiry: float | None) -> str:
 
 
 def deduplicate_independent_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep latest record per independent (market_family, market_id, target_date) settlement event."""
+    """Keep latest record per independent (market_family, event_id|station_id, target_date) event.
+
+    Prevents 6-10 temperature bucket market_ids belonging to the same station-day from
+    inflating independent_event_count.
+    """
     by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
     for ev in events:
         if ev.get("outcome") not in {"YES", "NO", 0, 1}:
@@ -123,9 +127,16 @@ def deduplicate_independent_events(events: list[dict[str, Any]]) -> list[dict[st
         pmkt = ev.get("market_probability")
         if pm is None or pmkt is None:
             continue
+        entity_key = str(
+            ev.get("event_id")
+            or ev.get("station_id")
+            or ev.get("station_code")
+            or ev.get("market_id")
+            or ""
+        )
         key = (
             str(ev.get("market_family") or "unknown"),
-            str(ev.get("market_id") or ""),
+            entity_key,
             str(ev.get("target_date") or ev.get("event_date") or "single"),
         )
         ts = str(ev.get("timestamp") or "")

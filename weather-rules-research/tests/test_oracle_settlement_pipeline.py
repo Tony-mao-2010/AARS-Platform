@@ -132,3 +132,28 @@ def test_dual_track_reconciler_verified_vs_quarantined_vs_unverified() -> None:
     )
     assert unverified["label_status"] == "UNVERIFIED_ORACLE"
     assert unverified["eligible_for_training"] is False
+
+
+def test_rounding_mode_enum_and_klga_verified_fahrenheit_conversion() -> None:
+    from weather_rules_research.official_obs.oracle_settlement_pipeline import (
+        convert_and_round_oracle_temp,
+        round_by_oracle_mode,
+    )
+
+    # Explicit contrast on negative half value -8.5
+    assert round_by_oracle_mode(Decimal("-8.5"), "half_towards_pos_inf") == -8
+    assert round_by_oracle_mode(Decimal("-8.5"), "half_away_from_zero") == -9
+
+    # Polymarket KLGA official rule example: 18.3C -> 64.94F -> 65F
+    klga = load_oracle_spec("KLGA")
+    assert klga["verification_status"] == "VERIFIED_ORACLE"
+    assert klga["unit"] == "fahrenheit"
+    assert convert_and_round_oracle_temp(Decimal("18.3"), unit="fahrenheit", rounding_mode="half_towards_pos_inf") == 65
+
+    rec = reconcile_dual_track_settlement(
+        oracle_spec=klga,
+        physical_max_c=Decimal("18.3"),
+        gamma_winning_bucket_c=65,
+    )
+    assert rec["label_status"] == "VERIFIED_LABEL"
+    assert rec["eligible_for_training"] is True
