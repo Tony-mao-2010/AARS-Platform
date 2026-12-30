@@ -11,6 +11,7 @@ Enforces:
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +20,150 @@ DEFAULT_DF = 6
 DEFAULT_SHRINKAGE_K = 15.0
 DEFAULT_HALF_LIFE_DAYS = 14.0
 DEFAULT_MIN_SECTOR_SAMPLES = 15
+
+_RANGE_BUCKET_RE = re.compile(
+    r"(?P<lo>-?\d+(?:\.\d+)?)\s*(?:°\s*(?P<u1>[CF]))?\s*(?:-|to)\s*(?P<hi>-?\d+(?:\.\d+)?)\s*°?\s*(?P<u2>[CF])?",
+    re.IGNORECASE,
+)
+_OPEN_LE_RE = re.compile(
+    r"(?:<=|≤)\s*(?P<bound>-?\d+(?:\.\d+)?)\s*°?\s*(?P<unit>[CF])?|(?P<bound2>-?\d+(?:\.\d+)?)\s*°?\s*(?P<unit2>[CF])?\s*(?:or\s+(?:below|less))",
+    re.IGNORECASE,
+)
+_OPEN_GE_RE = re.compile(
+    r"(?:>=|≥)\s*(?P<bound>-?\d+(?:\.\d+)?)\s*°?\s*(?P<unit>[CF])?|(?P<bound2>-?\d+(?:\.\d+)?)\s*°?\s*(?P<unit2>[CF])?\s*(?:or\s+(?:higher|above|more))",
+    re.IGNORECASE,
+)
+_SINGLE_BUCKET_RE = re.compile(
+    r"(?P<val>-?\d+(?:\.\d+)?)\s*°?\s*(?P<unit>[CF])?",
+    re.IGNORECASE,
+)
+
+
+def celsius_to_fahrenheit(temp_c: float) -> float:
+    return (float(temp_c) * 9.0 / 5.0) + 32.0
+
+
+def fahrenheit_to_celsius(temp_f: float) -> float:
+    return (float(temp_f) - 32.0) * 5.0 / 9.0
+
+
+def _resolve_unit(unit_char: str | None, default_unit: str) -> str:
+    if unit_char:
+        return "fahrenheit" if unit_char.upper() == "F" else "celsius"
+    return "fahrenheit" if default_unit.lower().startswith("f") else "celsius"
+
+
+def parse_polymarket_bucket_spec(
+    label: str,
+    *,
+    default_unit: str = "celsius",
+) -> dict[str, Any]:
+    """Parse Polymarket bucket labels into continuous half-integer bounds.
+
+    Supports:
+      - Range labels: "46°F to 47°F", "48-49°F", "10-11°C" -> [lo-0.5, hi+0.5]
+      - Left-open:    "<=45°F", "45°F or below" -> (-inf, bound+0.5]
+      - Right-open:   ">=58°F", "58°F or higher" -> [bound-0.5, +inf)
+      - Single:       "11°C", "48°F" -> [val-0.5, val+0.5]
+    """
+    text = str(label or "").strip()
+    m_le = _OPEN_LE_RE.search(text)
+    if m_le:
+        bound = float(m_le.group("bound") or m_le.group("bound2"))
+        unit = _resolve_unit(m_le.group("unit") or m_le.group("unit2"), default_unit)
+        hi = bound + 0.5
+        if unit == "fahrenheit":
+            return {
+                "label": text,
+                "unit": "fahrenheit",
+                "lower_f": None,
+                "upper_f": hi,
+                "lower_c": None,
+                "upper_c": fahrenheit_to_celsius(hi),
+            }
+        return {"label": text, "unit": "celsius", "lower_c": None, "upper_c": hi}
+
+    m_ge = _OPEN_GE_RE.search(text)
+    if m_ge:
+        bound = float(m_ge.group("bound") or m_ge.group("bound2"))
+        unit = _resolve_unit(m_ge.group("unit") or m_ge.group("unit2"), default_unit)
+        lo = bound - 0.5
+        if unit == "fahrenheit":
+            return {
+                "label": text,
+                "unit": "fahrenheit",
+                "lower_f": lo,
+                "upper_f": None,
+                "lower_c": fahrenheit_to_celsius(lo),
+                "upper_c": None,
+            }
+        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": None}
+
+    m_rng = _RANGE_BUCKET_RE.search(text)
+    if m_rng:
+        lo_val = float(m_rng.group("lo"))
+        hi_val = float(m_rng.group("hi"))
+        if lo_val > hi_val:
+            lo_val, hi_val = hi_val, lo_val
+        unit = _resolve_unit(m_rng.group("u2") or m_rng.group("u1"), default_unit)
+        lo = lo_val - 0.5
+        hi = hi_val + 0.5
+        if unit == "fahrenheit":
+            return {
+                "label": text,
+                "unit": "fahrenheit",
+                "lower_f": lo,
+                "upper_f": hi,
+                "lower_c": fahrenheit_to_celsius(lo),
+                "upper_c": fahrenheit_to_celsius(hi),
+            }
+        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": hi}
+
+    m_single = _SINGLE_BUCKET_RE.search(text)
+    if m_single:
+        val = float(m_single.group("val"))
+        unit = _resolve_unit(m_single.group("unit"), default_unit)
+        lo = val - 0.5
+        hi = val + 0.5
+        if unit == "fahrenheit":
+            return {
+                "label": text,
+                "unit": "fahrenheit",
+                "lower_f": lo,
+                "upper_f": hi,
+                "lower_c": fahrenheit_to_celsius(lo),
+                "upper_c": fahrenheit_to_celsius(hi),
+            }
+        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": hi}
+
+    raise ValueError(f"Unparseable temperature bucket label: {label!r}")
+
+
+def build_klga_2f_buckets(
+    center_f: int,
+    *,
+    num_middle_buckets: int = 5,
+) -> list[dict[str, Any]]:
+    """Build contiguous Polymarket-style 2°F buckets for KLGA covering (-inf, +inf).
+
+    Matches NYC Polymarket even-odd 2°F intervals (e.g. "<=45°F", "46°F to 47°F", ..., ">=56°F").
+    """
+    even_center = int(center_f) - (int(center_f) % 2)
+    half_span = num_middle_buckets // 2
+    first_lo = even_center - (2 * half_span)
+    last_hi = first_lo + (2 * num_middle_buckets) - 1
+
+    buckets: list[dict[str, Any]] = [
+        parse_polymarket_bucket_spec(f"<={first_lo - 1}°F", default_unit="fahrenheit")
+    ]
+    for lo in range(first_lo, last_hi, 2):
+        buckets.append(
+            parse_polymarket_bucket_spec(f"{lo}°F to {lo + 1}°F", default_unit="fahrenheit")
+        )
+    buckets.append(
+        parse_polymarket_bucket_spec(f">={last_hi + 1}°F", default_unit="fahrenheit")
+    )
+    return buckets
 
 
 def student_t_cdf(t: float, df: int = DEFAULT_DF) -> float:
@@ -57,32 +202,68 @@ def integrate_discrete_buckets(
     buckets: list[dict[str, Any]],
     *,
     df: int = DEFAULT_DF,
+    default_unit: str = "celsius",
 ) -> list[dict[str, Any]]:
-    """Integrate Student-t(mean_c, sigma_c, df) over discrete 1C buckets [k-0.5, k+0.5].
+    """Integrate Student-t(mean_c, sigma_c, df) over arbitrary custom buckets (°C or °F).
 
     Each bucket dict supports:
       - label: str
-      - lower_c: float | None (None means -inf)
-      - upper_c: float | None (None means +inf)
+      - lower_c / upper_c: float | None (None means -inf / +inf)
+      - lower_f / upper_f: float | None (Fahrenheit bounds, converted via exact affine mapping)
+      - OR label-only (parsed via parse_polymarket_bucket_spec, e.g. "46°F to 47°F", "<=45°F")
     """
     if sigma_c <= 0:
         raise ValueError("sigma_c must be positive")
 
     results: list[dict[str, Any]] = []
-    for b in buckets:
-        lo = b.get("lower_c")
-        hi = b.get("upper_c")
+    raw_probs: list[float] = []
+    is_full_partition = bool(buckets)
+    for idx, b in enumerate(buckets):
+        spec = dict(b)
+        has_explicit_c = ("lower_c" in spec) or ("upper_c" in spec)
+        has_explicit_f = ("lower_f" in spec) or ("upper_f" in spec)
+        if not has_explicit_c and not has_explicit_f:
+            spec = parse_polymarket_bucket_spec(str(spec.get("label") or ""), default_unit=default_unit)
+            has_explicit_f = ("lower_f" in spec) or ("upper_f" in spec)
+
+        if has_explicit_f and not has_explicit_c:
+            lo_f = spec.get("lower_f")
+            hi_f = spec.get("upper_f")
+            lo = None if lo_f is None else fahrenheit_to_celsius(float(lo_f))
+            hi = None if hi_f is None else fahrenheit_to_celsius(float(hi_f))
+        else:
+            lo = spec.get("lower_c")
+            hi = spec.get("upper_c")
+
+        if idx == 0 and lo is not None:
+            is_full_partition = False
+        if idx == len(buckets) - 1 and hi is not None:
+            is_full_partition = False
+
         cdf_lo = 0.0 if lo is None else student_t_cdf((float(lo) - mean_c) / sigma_c, df=df)
         cdf_hi = 1.0 if hi is None else student_t_cdf((float(hi) - mean_c) / sigma_c, df=df)
         prob = max(0.0, cdf_hi - cdf_lo)
-        results.append(
-            {
-                "label": str(b.get("label")),
-                "lower_c": lo,
-                "upper_c": hi,
-                "probability": round(prob, 6),
-            }
-        )
+        raw_probs.append(prob)
+        row: dict[str, Any] = {
+            "label": str(spec.get("label")),
+            "lower_c": round(float(lo), 4) if lo is not None else None,
+            "upper_c": round(float(hi), 4) if hi is not None else None,
+            "probability": round(prob, 8),
+        }
+        if has_explicit_f or spec.get("unit") == "fahrenheit":
+            row["unit"] = "fahrenheit"
+            row["lower_f"] = spec.get("lower_f")
+            row["upper_f"] = spec.get("upper_f")
+        results.append(row)
+
+    # Reconcile rounding residual on full (-inf, +inf) partitions so sum == 1.0 within < 1e-6
+    if is_full_partition and results and abs(sum(raw_probs) - 1.0) < 1e-6:
+        rounded_sum = sum(r["probability"] for r in results)
+        diff = round(1.0 - rounded_sum, 8)
+        if abs(diff) > 0:
+            peak_idx = max(range(len(results)), key=lambda i: results[i]["probability"])
+            results[peak_idx]["probability"] = round(results[peak_idx]["probability"] + diff, 8)
+
     return results
 
 

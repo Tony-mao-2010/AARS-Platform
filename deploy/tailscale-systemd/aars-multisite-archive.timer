@@ -1,0 +1,10 @@
+[Unit]
+Description=Run AARS Multisite Archive & Dual-Track Reconciler every 6 hours (00:30/06:30/12:30/18:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:30:00 UTC
+Persistent=true
+Unit=aars-multisite-archive.service
+
+[Install]
+WantedBy=timers.target

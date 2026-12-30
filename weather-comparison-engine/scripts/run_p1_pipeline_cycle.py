@@ -1,4 +1,4 @@
-"""P1/P2 Main Pipeline Wiring: explicit NWP + Student-t bucket engine + graduation gate -> SQLite WAL + read-only JSON.
+"""P1/P2 Main Pipeline Wiring: explicit NWP + Student-t bucket engine (ZSPD 1°C + KLGA 2°F) + graduation gate -> SQLite WAL + read-only JSON.
 
 Eliminates isolated modules by wiring station_bucket_engine, calibration_graduation_gate,
 and WalStateStore into a single auditable cycle invoked by ops-sync.
@@ -7,12 +7,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
 
 from weather_comparison_engine.probability.station_bucket_engine import (
     ModelForecastInput,
+    build_klga_2f_buckets,
+    celsius_to_fahrenheit,
     evaluate_station_bucket_distribution,
 )
 from weather_comparison_engine.storage.wal_state_store import WalStateStore
@@ -21,6 +27,11 @@ from weather_comparison_engine.validation.calibration_graduation_gate import (
 )
 
 DEFAULT_PLATFORM_ROOT = Path("/home/antigravity/bujjikojinki-Tony/AARS-Platform")
+KLGA_LAT = 40.7769
+KLGA_LON = -73.8740
+KLGA_TZ = "America/New_York"
+KLGA_CACHE_TTL_SECONDS = 1800
+_TAF_TX_RE = re.compile(r"TX(?P<neg>M?)(?P<val>\d{2})/(?P<day>\d{2})(?P<hour>\d{2})Z")
 
 
 def _read_json(path: Path) -> Any:
@@ -37,28 +48,136 @@ def _default_celsius_buckets(center: int) -> list[dict[str, Any]]:
     return buckets
 
 
-def run_p1_pipeline_cycle(
-    platform_root: Path,
+def _parse_taf_max_by_local_date(raw_taf: str, tz_name: str, now_utc: datetime) -> dict[str, float]:
+    tz = ZoneInfo(tz_name)
+    out: dict[str, float] = {}
+    for m in _TAF_TX_RE.finditer(raw_taf or ""):
+        val = int(m.group("val"))
+        if m.group("neg") == "M":
+            val = -val
+        day = int(m.group("day"))
+        hour = int(m.group("hour"))
+        year, month = now_utc.year, now_utc.month
+        if day < now_utc.day - 15:
+            month += 1
+            if month > 12:
+                month = 1
+                year += 1
+        try:
+            dt_utc = datetime(year, month, day, hour, 0, tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        local_date = dt_utc.astimezone(tz).date().isoformat()
+        if local_date not in out or float(val) > out[local_date]:
+            out[local_date] = float(val)
+    return out
+
+
+def fetch_klga_explicit_snapshot(
+    cache_path: Path,
     *,
-    now_utc: datetime | None = None,
-) -> dict[str, Any]:
-    now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    rules_dir = platform_root / "weather-rules-research" / "data" / "outputs"
-    comp_dir = platform_root / "weather-comparison-engine" / "data" / "outputs"
-    comp_dir.mkdir(parents=True, exist_ok=True)
+    now_utc: datetime,
+    ttl_seconds: int = KLGA_CACHE_TTL_SECONDS,
+) -> dict[str, Any] | None:
+    """Fetch explicit NWP (ecmwf_ifs025 + gfs_seamless, NO best_match) + KLGA TAF with local TTL cache."""
+    cached = _read_json(cache_path)
+    if isinstance(cached, dict) and cached.get("updated_at"):
+        try:
+            ts = datetime.fromisoformat(str(cached["updated_at"]).replace("Z", "+00:00"))
+            if (now_utc - ts.astimezone(timezone.utc)).total_seconds() < ttl_seconds:
+                return cached
+        except ValueError:
+            pass
 
-    taf_bias = _read_json(rules_dir / "zspd_taf_bias_snapshot.json") or {}
-    training_path = comp_dir / "training_samples.jsonl"
-    training_events: list[dict[str, Any]] = []
-    if training_path.exists():
-        for line in training_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                training_events.append(json.loads(line))
+    try:
+        with httpx.Client(timeout=8.0) as client:
+            om_resp = client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": KLGA_LAT,
+                    "longitude": KLGA_LON,
+                    "daily": "temperature_2m_max,wind_direction_10m_dominant",
+                    "models": "ecmwf_ifs025,gfs_seamless",
+                    "timezone": KLGA_TZ,
+                    "forecast_days": 3,
+                },
+            )
+            om_resp.raise_for_status()
+            om = om_resp.json()
 
-    # 1. Run P0.1 station_bucket_engine on ZSPD forward outlook using explicit named NWP models
-    station_evaluations: list[dict[str, Any]] = []
-    init_run = str(taf_bias.get("init_run_utc") or now.replace(minute=0, second=0, microsecond=0).isoformat())
-    daily_records = (taf_bias.get("rolling_7d_bias") or {}).get("daily_records") or []
+            taf_raw = ""
+            try:
+                taf_resp = client.get(
+                    "https://aviationweather.gov/api/data/taf",
+                    params={"ids": "KLGA", "format": "raw"},
+                )
+                if taf_resp.status_code == 200:
+                    taf_raw = taf_resp.text.strip()
+            except Exception:
+                taf_raw = ""
+    except Exception:
+        return cached if isinstance(cached, dict) else None
+
+    daily = om.get("daily") or {}
+    dates = daily.get("time") or []
+    ecmwf_vals = daily.get("temperature_2m_max_ecmwf_ifs025") or []
+    gfs_vals = daily.get("temperature_2m_max_gfs_seamless") or []
+    wind_vals = (
+        daily.get("wind_direction_10m_dominant_ecmwf_ifs025")
+        or daily.get("wind_direction_10m_dominant_gfs_seamless")
+        or daily.get("wind_direction_10m_dominant")
+        or []
+    )
+    taf_by_date = _parse_taf_max_by_local_date(taf_raw, KLGA_TZ, now_utc)
+
+    outlook: list[dict[str, Any]] = []
+    for i, d_str in enumerate(dates[:2]):
+        ec = ecmwf_vals[i] if i < len(ecmwf_vals) else None
+        gf = gfs_vals[i] if i < len(gfs_vals) else None
+        wd = wind_vals[i] if i < len(wind_vals) else None
+        if ec is None and gf is None:
+            continue
+        outlook.append(
+            {
+                "local_date": str(d_str),
+                "ecmwf_ifs025_max_c": float(ec) if ec is not None else None,
+                "gfs_seamless_max_c": float(gf) if gf is not None else None,
+                "taf_max_c": taf_by_date.get(str(d_str)),
+                "wind_direction_deg": float(wd) if wd is not None else None,
+            }
+        )
+
+    snapshot = {
+        "schema_version": "station_taf_bias_snapshot.v2",
+        "station_code": "KLGA",
+        "station_name": "LaGuardia Airport Station",
+        "unit": "fahrenheit",
+        "bucket_width_f": 2,
+        "updated_at": now_utc.isoformat(),
+        "init_run_utc": now_utc.replace(minute=0, second=0, microsecond=0).isoformat(),
+        "best_match_used": False,
+        "explicit_nwp_models": ["ecmwf_ifs025", "gfs_seamless"],
+        "taf_raw": taf_raw,
+        "rolling_7d_bias": {"days_evaluated": 0, "daily_records": []},
+        "forward_outlook": outlook,
+    }
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(cache_path)
+    return snapshot
+
+
+def _evaluate_station_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    default_station_code: str,
+    bucket_mode: str,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    evaluations: list[dict[str, Any]] = []
+    init_run = str(snapshot.get("init_run_utc") or now.replace(minute=0, second=0, microsecond=0).isoformat())
+    daily_records = (snapshot.get("rolling_7d_bias") or {}).get("daily_records") or []
     history_records = [
         {
             "error_c": rec.get("error_c"),
@@ -69,7 +188,7 @@ def run_p1_pipeline_cycle(
         if isinstance(rec, dict) and rec.get("error_c") is not None
     ]
 
-    for row in (taf_bias.get("forward_outlook") or [])[:2]:
+    for row in (snapshot.get("forward_outlook") or [])[:2]:
         if not isinstance(row, dict):
             continue
         models: list[ModelForecastInput] = []
@@ -79,20 +198,85 @@ def run_p1_pipeline_cycle(
             models.append(ModelForecastInput("gfs_seamless", init_run, float(row["gfs_seamless_max_c"]), 0.5))
         if not models:
             continue
-        center = round(sum(m.forecast_max_c for m in models) / len(models))
+
+        mean_c = sum(m.forecast_max_c for m in models) / len(models)
+        if bucket_mode == "fahrenheit_2f":
+            center_f = round(celsius_to_fahrenheit(mean_c))
+            buckets = build_klga_2f_buckets(center_f)
+            has_t_group = True
+        else:
+            center_c = round(mean_c)
+            buckets = _default_celsius_buckets(center_c)
+            has_t_group = False
+
         ev = evaluate_station_bucket_distribution(
-            station_code=str(taf_bias.get("station_code") or "ZSPD"),
+            station_code=str(snapshot.get("station_code") or default_station_code),
             target_date=str(row.get("local_date") or ""),
             model_forecasts=models,
             taf_max_c=row.get("taf_max_c"),
             wind_direction_deg=row.get("wind_direction_deg"),
             history_records=history_records,
-            buckets=_default_celsius_buckets(center),
-            has_t_group_precision=False,
+            buckets=buckets,
+            has_t_group_precision=has_t_group,
             metar_trend_confirmed=False,
         )
-        station_evaluations.append(ev)
+        if bucket_mode == "fahrenheit_2f":
+            ev["bucket_unit"] = "fahrenheit"
+            ev["bucket_width_f"] = 2
+            ev["corrected_mean_f"] = round(celsius_to_fahrenheit(ev["corrected_mean_c"]), 2)
+        else:
+            ev["bucket_unit"] = "celsius"
+            ev["bucket_width_c"] = 1
+        evaluations.append(ev)
+    return evaluations
 
+
+def run_p1_pipeline_cycle(
+    platform_root: Path,
+    *,
+    now_utc: datetime | None = None,
+    allow_live_klga_fetch: bool = False,
+) -> dict[str, Any]:
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    rules_dir = platform_root / "weather-rules-research" / "data" / "outputs"
+    comp_dir = platform_root / "weather-comparison-engine" / "data" / "outputs"
+    comp_dir.mkdir(parents=True, exist_ok=True)
+
+    zspd_snapshot = _read_json(rules_dir / "zspd_taf_bias_snapshot.json") or {}
+    klga_cache = rules_dir / "klga_taf_bias_snapshot.json"
+    if allow_live_klga_fetch:
+        klga_snapshot = fetch_klga_explicit_snapshot(klga_cache, now_utc=now) or {}
+    else:
+        klga_snapshot = _read_json(klga_cache) or {}
+
+    training_path = comp_dir / "training_samples.jsonl"
+    training_events: list[dict[str, Any]] = []
+    if training_path.exists():
+        for line in training_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                training_events.append(json.loads(line))
+
+    # 1. Run P0.1 station_bucket_engine on ZSPD (1C) + KLGA (2F) using explicit named NWP models
+    station_evaluations: list[dict[str, Any]] = []
+    station_evaluations.extend(
+        _evaluate_station_snapshot(
+            zspd_snapshot,
+            default_station_code="ZSPD",
+            bucket_mode="celsius_1c",
+            now=now,
+        )
+    )
+    if klga_snapshot:
+        station_evaluations.extend(
+            _evaluate_station_snapshot(
+                klga_snapshot,
+                default_station_code="KLGA",
+                bucket_mode="fahrenheit_2f",
+                now=now,
+            )
+        )
+
+    stations_evaluated = list(dict.fromkeys(ev["station_code"] for ev in station_evaluations))
     primary_regime = station_evaluations[0]["regime_flag"] if station_evaluations else "NO_EXPLICIT_FORECAST"
 
     # 2. Run P2 calibration graduation gate + circuit breaker per family
@@ -103,9 +287,10 @@ def run_p1_pipeline_cycle(
     station_cal_mode = family_gates["station_temperature"]["deployment_mode"]
 
     status_payload = {
-        "schema_version": "p1_pipeline_status.v1",
+        "schema_version": "p1_pipeline_status.v2",
         "generated_at": now.isoformat(),
         "best_match_used": False,
+        "stations_evaluated": stations_evaluated,
         "regime_flag": primary_regime,
         "calibration_mode": station_cal_mode,
         "live_execution_authorized": False,
@@ -128,12 +313,13 @@ def run_p1_pipeline_cycle(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run integrated P0/P1/P2 main pipeline cycle.")
+    parser = argparse.ArgumentParser(description="Run integrated P0/P1/P2 main pipeline cycle (ZSPD + KLGA).")
     parser.add_argument("--platform-root", type=Path, default=DEFAULT_PLATFORM_ROOT)
+    parser.add_argument("--no-live-klga", action="store_true", help="Disable live KLGA NWP/TAF fetch")
     args = parser.parse_args()
-    res = run_p1_pipeline_cycle(args.platform_root)
+    res = run_p1_pipeline_cycle(args.platform_root, allow_live_klga_fetch=not args.no_live_klga)
     print(
-        f"[p1-pipeline] best_match_used={res['best_match_used']} "
+        f"[p1-pipeline] stations={res['stations_evaluated']} best_match_used={res['best_match_used']} "
         f"regime_flag={res['regime_flag']} calibration_mode={res['calibration_mode']} "
         f"wal={res['wal_journal_mode']} evals={len(res['station_evaluations'])} "
         f"live_exec={res['live_execution_authorized']}"
