@@ -143,3 +143,106 @@ def test_write_json_is_atomic_and_leaves_no_tmp(tmp_path) -> None:
     module.write_json(target, {"a": 2})
     assert json.loads(target.read_text(encoding="utf-8")) == {"a": 2}
     assert [p.name for p in tmp_path.iterdir()] == ["out.json"]
+
+
+def test_extract_location_name_strips_threshold_clause() -> None:
+    module = load_script_module()
+    assert (
+        module.extract_location_name(
+            "Will the highest temperature in Jinan be 15°C or below on May 20?"
+        )
+        == "Jinan"
+    )
+    assert (
+        module.extract_location_name(
+            "Will the highest temperature in New York City reach 90°F on July 4?"
+        )
+        == "New York City"
+    )
+
+
+def test_fetch_gamma_market_snapshot_skips_closed_market(monkeypatch) -> None:
+    module = load_script_module()
+
+    class _DummyResponse:
+        def __init__(self, payload: dict) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._payload
+
+    class _DummyClient:
+        def __init__(self, payload: dict) -> None:
+            self._payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        def get(self, url: str) -> _DummyResponse:
+            return _DummyResponse(self._payload)
+
+    closed_payload = {
+        "id": "1619345",
+        "closed": True,
+        "question": "Will the highest temperature in Shanghai be 11°C on December 28?",
+        "outcomePrices": '["1", "0"]',
+    }
+    monkeypatch.setattr(module.httpx, "Client", lambda timeout=15: _DummyClient(closed_payload))
+    assert module._fetch_gamma_market_snapshot({"market_id": "1619345"}) is None
+
+    open_payload = {
+        "id": "1629000",
+        "closed": False,
+        "question": "Will the highest temperature in Shanghai be 12°C on December 30?",
+        "outcomePrices": '["0.42", "0.58"]',
+    }
+    monkeypatch.setattr(module.httpx, "Client", lambda timeout=15: _DummyClient(open_payload))
+    snap = module._fetch_gamma_market_snapshot({"market_id": "1629000"})
+    assert snap is not None
+    assert snap["market_id"] == "1629000"
+    assert snap["yes_price"] == 0.42
+    assert snap["no_price"] == 0.58
+
+
+def test_fetch_first_open_gamma_snapshot_continues_after_error_and_closed(monkeypatch) -> None:
+    import asyncio
+
+    module = load_script_module()
+    calls: list[str] = []
+
+    def fake_fetch(candidate: dict) -> dict | None:
+        mid = candidate["market_id"]
+        calls.append(mid)
+        if mid == "err_market":
+            raise RuntimeError("simulated network timeout")
+        if mid == "closed_market":
+            return None
+        return {
+            "market_id": mid,
+            "market_family": "station_temperature",
+            "market_probability": 0.61,
+            "yes_price": 0.61,
+            "no_price": 0.39,
+        }
+
+    monkeypatch.setattr(module, "_fetch_gamma_market_snapshot", fake_fetch)
+
+    result = asyncio.run(
+        module._fetch_first_open_gamma_snapshot(
+            [
+                {"market_id": "err_market"},
+                {"market_id": "closed_market"},
+                {"market_id": "open_market"},
+            ]
+        )
+    )
+    assert calls == ["err_market", "closed_market", "open_market"]
+    assert result is not None
+    assert result["market_id"] == "open_market"
+
