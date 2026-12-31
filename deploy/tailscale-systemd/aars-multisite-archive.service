@@ -1,0 +1,11 @@
+[Unit]
+Description=AARS Multisite Raw Archive & Dual-Track Reconciler (ZSPD + KLGA + HKO, 6h Low-Frequency)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120s
+WorkingDirectory=/opt/AARS-Platform/weather-rules-research
+Environment=PYTHONPATH=src
+ExecStart=/opt/AARS-Platform/.venv/bin/python scripts/run_multisite_archive_and_reconcile.py --days-back 3

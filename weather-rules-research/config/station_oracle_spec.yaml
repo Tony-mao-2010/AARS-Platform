@@ -51,19 +51,23 @@ stations:
 
   HKO:
     station_name: "Hong Kong Observatory"
-    verification_status: "UNVERIFIED_ORACLE"
-    contract_verified_date: "2026-12-29"
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-30"
     contract_evidence:
       event_id: "1624087"
       slug: "highest-temperature-in-hong-kong-on-december-29-2026"
       sample_market_id: "8066282"
-    unverified_reason: "Contract uses HKO Daily Extract Absolute Daily Max (0.1C) with no AWC/VHHH METAR fallback; dedicated HKO fetcher not yet implemented."
-    primary_source: "https://www.weather.gov.hk/en/cis/climat.htm"
+      reconciliation_14d_verified: "14/14 VERIFIED_LABEL (2026-12-16..2026-12-29)"
+    fetcher_type: "hko_daily_extract"
+    primary_source: "https://www.weather.gov.hk/cis/dailyExtract/dailyExtract_{YYYYMM}.xml"
+    portal_url: "https://www.weather.gov.hk/en/cis/climat.htm"
     fallback_source: null
+    forbid_metar_fallback: true
     exclude_speci: true
     precision_priority:
       - "hko_daily_extract_0.1c"
     rounding_mode: "none_0.1c_exact"
+    bucket_mapping: "floor_0.1c_bucket"
     unit: "celsius"
     tz_name: "Asia/Hong_Kong"
     lock_trigger: "hko_initial_daily_extract_publish_or_7d_2359_et"

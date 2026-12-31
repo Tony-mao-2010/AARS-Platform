@@ -156,6 +156,25 @@ def run_multisite_archive_and_reconcile(
         for spec in verified_stations:
             code = spec["station_code"]
             tz_name = str(spec.get("tz_name") or "UTC")
+
+            # Dedicated HKO Daily Extract path (NEVER uses AWC / VHHH METAR)
+            if spec.get("fetcher_type") == "hko_daily_extract" or code == "HKO":
+                from weather_rules_research.official_obs.hko_daily_extract_fetcher import (
+                    run_hko_archive_and_reconcile,
+                )
+
+                try:
+                    hko_res = run_hko_archive_and_reconcile(
+                        archive_dir=archive_dir,
+                        days_back=days_back,
+                    )
+                    for rec in hko_res.get("reconciled_days") or []:
+                        status_counts[rec["label_status"]] += 1
+                    station_results[code] = hko_res
+                except Exception as exc:
+                    station_results[code] = {"status": "fetch_error", "error": str(exc)}
+                continue
+
             hours = min(days_back * 24, 336)  # 14 days = 336h (within AWC ~15d window)
 
             raw_lines: list[str] = []

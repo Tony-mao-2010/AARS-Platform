@@ -56,8 +56,8 @@ def test_oracle_spec_blocks_unverified_stations() -> None:
     assert zspd["eligible_for_training"] is True
 
     hko = load_oracle_spec("HKO")
-    assert hko["verification_status"] == "UNVERIFIED_ORACLE"
-    assert hko["eligible_for_training"] is False
+    assert hko["verification_status"] == "VERIFIED_ORACLE"
+    assert hko["eligible_for_training"] is True
 
     unknown = load_oracle_spec("ZZZZ")
     assert unknown["verification_status"] == "UNVERIFIED_ORACLE"
@@ -126,7 +126,7 @@ def test_dual_track_reconciler_verified_vs_quarantined_vs_unverified() -> None:
     assert mismatch["eligible_for_training"] is False
 
     unverified = reconcile_dual_track_settlement(
-        oracle_spec=load_oracle_spec("HKO"),
+        oracle_spec=load_oracle_spec("ZZZZ"),
         physical_max_c=Decimal("20.0"),
         gamma_winning_bucket_c=20,
     )
