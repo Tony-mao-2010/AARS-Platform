@@ -262,3 +262,237 @@ stations:
     lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
     peak_window_local_hours: [11, 17]
     max_missing_peak_hours: 2
+
+  ZGGG:
+    station_name: "Guangzhou Baiyun International Airport"
+    city_slug: "guangzhou"
+    lat: 23.3924
+    lon: 113.2988
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1629429"
+      slug: "highest-temperature-in-guangzhou-on-december-30-2026"
+      sample_market_id: "8085816"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=ZGGG&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/cn/guangzhou/ZGGG"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    rounding_mode: "half_towards_pos_inf"
+    unit: "celsius"
+    bucket_mode: "celsius_1c"
+    tz_name: "Asia/Shanghai"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  ZGSZ:
+    station_name: "Shenzhen Bao'an International Airport"
+    city_slug: "shenzhen"
+    lat: 22.6393
+    lon: 113.8107
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1629417"
+      slug: "highest-temperature-in-shenzhen-on-december-30-2026"
+      sample_market_id: "8085684"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=ZGSZ&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/cn/shenzhen/ZGSZ"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    rounding_mode: "half_towards_pos_inf"
+    unit: "celsius"
+    bucket_mode: "celsius_1c"
+    tz_name: "Asia/Shanghai"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  ZUUU:
+    station_name: "Chengdu Shuangliu International Airport"
+    city_slug: "chengdu"
+    lat: 30.5785
+    lon: 103.9471
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1629416"
+      slug: "highest-temperature-in-chengdu-on-december-30-2026"
+      sample_market_id: "8085673"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=ZUUU&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/cn/chengdu/ZUUU"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    rounding_mode: "half_towards_pos_inf"
+    unit: "celsius"
+    bucket_mode: "celsius_1c"
+    tz_name: "Asia/Shanghai"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  ZHHH:
+    station_name: "Wuhan Tianhe International Airport"
+    city_slug: "wuhan"
+    lat: 30.7838
+    lon: 114.2081
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1629415"
+      slug: "highest-temperature-in-wuhan-on-december-30-2026"
+      sample_market_id: "8085662"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=ZHHH&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/cn/wuhan/ZHHH"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    rounding_mode: "half_towards_pos_inf"
+    unit: "celsius"
+    bucket_mode: "celsius_1c"
+    tz_name: "Asia/Shanghai"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  KLAX:
+    station_name: "Los Angeles International Airport"
+    city_slug: "los-angeles"
+    lat: 33.9416
+    lon: -118.4085
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1630252"
+      slug: "highest-temperature-in-los-angeles-on-december-30-2026"
+      sample_market_id: "8088257"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=KLAX&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/us/ca/los-angeles/KLAX"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    conversion_formula: "F = C * 9 / 5 + 32"
+    rounding_mode: "half_towards_pos_inf"
+    unit: "fahrenheit"
+    bucket_mode: "fahrenheit_2f"
+    tz_name: "America/Los_Angeles"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  KSEA:
+    station_name: "Seattle-Tacoma International Airport"
+    city_slug: "seattle"
+    lat: 47.4502
+    lon: -122.3088
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1630250"
+      slug: "highest-temperature-in-seattle-on-december-30-2026"
+      sample_market_id: "8088235"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=KSEA&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/us/wa/seattle/KSEA"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    conversion_formula: "F = C * 9 / 5 + 32"
+    rounding_mode: "half_towards_pos_inf"
+    unit: "fahrenheit"
+    bucket_mode: "fahrenheit_2f"
+    tz_name: "America/Los_Angeles"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  KDEN:
+    station_name: "Denver International Airport"
+    city_slug: "denver"
+    lat: 39.8561
+    lon: -104.6737
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1630251"
+      slug: "highest-temperature-in-denver-on-december-30-2026"
+      sample_market_id: "8088246"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=KDEN&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/us/co/denver/KDEN"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    conversion_formula: "F = C * 9 / 5 + 32"
+    rounding_mode: "half_towards_pos_inf"
+    unit: "fahrenheit"
+    bucket_mode: "fahrenheit_2f"
+    tz_name: "America/Denver"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  KATL:
+    station_name: "Hartsfield-Jackson Atlanta International Airport"
+    city_slug: "atlanta"
+    lat: 33.6407
+    lon: -84.4277
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1629740"
+      slug: "highest-temperature-in-atlanta-on-december-30-2026"
+      sample_market_id: "8087152"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=KATL&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/us/ga/atlanta/KATL"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    conversion_formula: "F = C * 9 / 5 + 32"
+    rounding_mode: "half_towards_pos_inf"
+    unit: "fahrenheit"
+    bucket_mode: "fahrenheit_2f"
+    tz_name: "America/New_York"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  LFPB:
+    station_name: "Paris Le Bourget Airport"
+    city_slug: "paris"
+    lat: 48.9694
+    lon: 2.4414
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1629394"
+      slug: "highest-temperature-in-paris-on-december-30-2026"
+      sample_market_id: "8085471"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=LFPB&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/fr/paris/LFPB"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    rounding_mode: "half_towards_pos_inf"
+    unit: "celsius"
+    bucket_mode: "celsius_1c"
+    tz_name: "Europe/Paris"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2
+
+  SAEZ:
+    station_name: "Buenos Aires Ministro Pistarini International Airport"
+    city_slug: "buenos-aires"
+    lat: -34.8222
+    lon: -58.5358
+    verification_status: "VERIFIED_ORACLE"
+    contract_verified_date: "2026-12-31"
+    contract_evidence:
+      event_id: "1630248"
+      slug: "highest-temperature-in-buenos-aires-on-december-30-2026"
+      sample_market_id: "8088213"
+    primary_source: "https://aviationweather.gov/api/data/metar?ids=SAEZ&format=raw"
+    fallback_source: "https://www.wunderground.com/history/daily/ar/buenos-aires/SAEZ"
+    exclude_speci: true
+    precision_priority: ["t_group_0.1c", "body_integer_1c"]
+    rounding_mode: "half_towards_pos_inf"
+    unit: "celsius"
+    bucket_mode: "celsius_1c"
+    tz_name: "America/Argentina/Buenos_Aires"
+    lock_trigger: "first_routine_metar_next_local_day_or_2359_et_next_day"
+    peak_window_local_hours: [11, 17]
+    max_missing_peak_hours: 2

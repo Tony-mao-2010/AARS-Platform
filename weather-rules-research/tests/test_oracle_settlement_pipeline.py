@@ -159,8 +159,12 @@ def test_rounding_mode_enum_and_klga_verified_fahrenheit_conversion() -> None:
     assert rec["eligible_for_training"] is True
 
 
-def test_wave1_10_verified_stations_have_complete_oracle_metadata() -> None:
-    expected = ("ZSPD", "KLGA", "HKO", "ZBAA", "RJTT", "RKSI", "WSSS", "EGLC", "KORD", "KMIA")
+def test_wave1_and_wave2_20_verified_stations_have_complete_oracle_metadata() -> None:
+    expected = (
+        "ZSPD", "KLGA", "HKO",
+        "ZBAA", "RJTT", "RKSI", "WSSS", "EGLC", "KORD", "KMIA",
+        "ZGGG", "ZGSZ", "ZUUU", "ZHHH", "KLAX", "KSEA", "KDEN", "KATL", "LFPB", "SAEZ",
+    )
     for code in expected:
         spec = load_oracle_spec(code)
         assert spec["verification_status"] == "VERIFIED_ORACLE"

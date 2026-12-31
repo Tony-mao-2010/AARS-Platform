@@ -417,18 +417,39 @@ def run_p1_pipeline_cycle(
     snapshots_by_code: dict[str, dict[str, Any]] = {}
     active_specs: list[dict[str, Any]] = []
 
+    to_fetch: list[tuple[dict[str, Any], Path]] = []
     for spec in verified_specs:
         code = spec["station_code"]
         cache_path = rules_dir / f"{code.lower()}_taf_bias_snapshot.json"
-        snap: dict[str, Any] | None = None
         if code == "ZSPD":
             snap = _read_json(cache_path)
+            if isinstance(snap, dict) and snap.get("forward_outlook"):
+                snapshots_by_code[code] = snap
         elif allow_live_multisite_fetch or (allow_live_klga_fetch and code == "KLGA"):
-            snap = fetch_station_explicit_snapshot(spec, cache_path, now_utc=now)
+            to_fetch.append((spec, cache_path))
         else:
             snap = _read_json(cache_path)
-        if isinstance(snap, dict) and snap.get("forward_outlook"):
-            snapshots_by_code[code] = snap
+            if isinstance(snap, dict) and snap.get("forward_outlook"):
+                snapshots_by_code[code] = snap
+
+    if to_fetch:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futs = {
+                pool.submit(fetch_station_explicit_snapshot, spec, cache_path, now_utc=now): spec["station_code"]
+                for spec, cache_path in to_fetch
+            }
+            for fut, code in futs.items():
+                try:
+                    snap = fut.result()
+                except Exception:
+                    snap = None
+                if isinstance(snap, dict) and snap.get("forward_outlook"):
+                    snapshots_by_code[code] = snap
+
+    for spec in verified_specs:
+        if spec["station_code"] in snapshots_by_code:
             active_specs.append(spec)
 
     obs_map = dict(intraday_obs_by_station or {})
