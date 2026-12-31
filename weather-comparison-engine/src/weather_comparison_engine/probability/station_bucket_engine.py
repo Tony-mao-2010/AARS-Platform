@@ -57,21 +57,24 @@ def parse_polymarket_bucket_spec(
     label: str,
     *,
     default_unit: str = "celsius",
+    bucket_mapping: str = "half_int_round",
 ) -> dict[str, Any]:
-    """Parse Polymarket bucket labels into continuous half-integer bounds.
+    """Parse Polymarket bucket labels into continuous integration bounds.
 
-    Supports:
-      - Range labels: "46°F to 47°F", "48-49°F", "10-11°C" -> [lo-0.5, hi+0.5]
-      - Left-open:    "<=45°F", "45°F or below" -> (-inf, bound+0.5]
-      - Right-open:   ">=58°F", "58°F or higher" -> [bound-0.5, +inf)
-      - Single:       "11°C", "48°F" -> [val-0.5, val+0.5]
+    bucket_mapping:
+      - "half_int_round" (ZSPD/KLGA default): integer k covers [k-0.5, k+0.5], range [lo, hi] covers [lo-0.5, hi+0.5]
+      - "floor_0.1c_bucket" (HKO 0.1°C exact): integer k covers [k.0, k.0 + 1.0], <=b covers (-inf, b+1.0], >=b covers [b.0, +inf)
     """
     text = str(label or "").strip()
+    is_floor = bucket_mapping == "floor_0.1c_bucket"
+    lo_offset = 0.0 if is_floor else -0.5
+    hi_offset = 1.0 if is_floor else 0.5
+
     m_le = _OPEN_LE_RE.search(text)
     if m_le:
         bound = float(m_le.group("bound") or m_le.group("bound2"))
         unit = _resolve_unit(m_le.group("unit") or m_le.group("unit2"), default_unit)
-        hi = bound + 0.5
+        hi = bound + hi_offset
         if unit == "fahrenheit":
             return {
                 "label": text,
@@ -81,13 +84,13 @@ def parse_polymarket_bucket_spec(
                 "lower_c": None,
                 "upper_c": fahrenheit_to_celsius(hi),
             }
-        return {"label": text, "unit": "celsius", "lower_c": None, "upper_c": hi}
+        return {"label": text, "unit": "celsius", "lower_c": None, "upper_c": hi, "bucket_mapping": bucket_mapping}
 
     m_ge = _OPEN_GE_RE.search(text)
     if m_ge:
         bound = float(m_ge.group("bound") or m_ge.group("bound2"))
         unit = _resolve_unit(m_ge.group("unit") or m_ge.group("unit2"), default_unit)
-        lo = bound - 0.5
+        lo = bound + lo_offset
         if unit == "fahrenheit":
             return {
                 "label": text,
@@ -97,7 +100,7 @@ def parse_polymarket_bucket_spec(
                 "lower_c": fahrenheit_to_celsius(lo),
                 "upper_c": None,
             }
-        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": None}
+        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": None, "bucket_mapping": bucket_mapping}
 
     m_rng = _RANGE_BUCKET_RE.search(text)
     if m_rng:
@@ -106,8 +109,8 @@ def parse_polymarket_bucket_spec(
         if lo_val > hi_val:
             lo_val, hi_val = hi_val, lo_val
         unit = _resolve_unit(m_rng.group("u2") or m_rng.group("u1"), default_unit)
-        lo = lo_val - 0.5
-        hi = hi_val + 0.5
+        lo = lo_val + lo_offset
+        hi = hi_val + hi_offset
         if unit == "fahrenheit":
             return {
                 "label": text,
@@ -117,14 +120,14 @@ def parse_polymarket_bucket_spec(
                 "lower_c": fahrenheit_to_celsius(lo),
                 "upper_c": fahrenheit_to_celsius(hi),
             }
-        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": hi}
+        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": hi, "bucket_mapping": bucket_mapping}
 
     m_single = _SINGLE_BUCKET_RE.search(text)
     if m_single:
         val = float(m_single.group("val"))
         unit = _resolve_unit(m_single.group("unit"), default_unit)
-        lo = val - 0.5
-        hi = val + 0.5
+        lo = val + lo_offset
+        hi = val + hi_offset
         if unit == "fahrenheit":
             return {
                 "label": text,
@@ -134,7 +137,7 @@ def parse_polymarket_bucket_spec(
                 "lower_c": fahrenheit_to_celsius(lo),
                 "upper_c": fahrenheit_to_celsius(hi),
             }
-        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": hi}
+        return {"label": text, "unit": "celsius", "lower_c": lo, "upper_c": hi, "bucket_mapping": bucket_mapping}
 
     raise ValueError(f"Unparseable temperature bucket label: {label!r}")
 
@@ -530,4 +533,106 @@ def evaluate_station_bucket_distribution(
         "position_scale": position_scale,
         "metar_trend_confirmed": metar_trend_confirmed,
         "buckets": bucket_probs,
+    }
+
+
+def apply_observed_lower_bound_truncation(
+    buckets: list[dict[str, Any]],
+    *,
+    locked_min_settled_value: float | int | None,
+    unit: str = "celsius",
+    bucket_mapping: str = "half_int_round",
+    min_feasible_mass: float = 1e-9,
+    tail_decay_rate: float = 0.6,
+) -> dict[str, Any]:
+    """Apply Step-1 physical lower-bound hard truncation & conditional renormalization.
+
+    - Zeroes all buckets whose upper bound is strictly below the locked physical lower bound:
+        * half_int_round (ZSPD/KLGA): locked_bound = locked_min_settled_value - 0.5
+        * floor_0.1c_bucket (HKO):    locked_bound = float(locked_min_settled_value)
+    - Renormalizes remaining feasible buckets so abs(sum(p) - 1.0) < 1e-6.
+    - Tail-breach guard: if feasible prior mass < min_feasible_mass (1e-9), never raises
+      ZeroDivisionError; marks OBSERVED_TAIL_BREACH (position_scale=0.0) and falls back to
+      a smooth one-sided exponentially decaying distribution over feasible buckets.
+    """
+    copied = [dict(b) for b in buckets]
+    if locked_min_settled_value is None or not copied:
+        return {
+            "buckets": copied,
+            "truncation_applied": False,
+            "truncation_status": "NOT_APPLIED",
+            "locked_min_settled_value": locked_min_settled_value,
+            "truncated_mass": 0.0,
+            "feasible_prior_mass": round(sum(float(b.get("probability", 0.0)) for b in copied), 8),
+            "tail_breach": False,
+            "override_regime_flag": None,
+            "override_position_scale": None,
+        }
+
+    is_f = unit.lower().startswith("f")
+    offset = 0.0 if bucket_mapping == "floor_0.1c_bucket" else 0.5
+    locked_bound = float(locked_min_settled_value) - offset
+
+    feasible_indices: list[int] = []
+    truncated_mass = 0.0
+    feasible_mass = 0.0
+
+    for idx, b in enumerate(copied):
+        p = max(0.0, float(b.get("probability", 0.0)))
+        hi = b.get("upper_f") if (is_f and "upper_f" in b) else b.get("upper_c")
+        if is_f and "upper_f" not in b and hi is not None:
+            hi = celsius_to_fahrenheit(float(hi))
+        if hi is not None and float(hi) <= locked_bound + 1e-9:
+            b["probability"] = 0.0
+            truncated_mass += p
+        else:
+            feasible_indices.append(idx)
+            feasible_mass += p
+
+    # If even the rightmost bucket was below locked_bound (degenerate custom grid), keep rightmost open/last bucket
+    if not feasible_indices:
+        feasible_indices = [len(copied) - 1]
+        feasible_mass = 0.0
+
+    if feasible_mass < min_feasible_mass:
+        # Smooth one-sided decaying fallback starting from lowest feasible bucket (no ZeroDivisionError)
+        weights = [math.exp(-tail_decay_rate * k) for k in range(len(feasible_indices))]
+        w_sum = sum(weights)
+        for k, idx in enumerate(feasible_indices):
+            copied[idx]["probability"] = round(weights[k] / w_sum, 8)
+        diff = round(1.0 - sum(float(b["probability"]) for b in copied), 8)
+        if abs(diff) > 0:
+            peak_idx = feasible_indices[0]
+            copied[peak_idx]["probability"] = round(float(copied[peak_idx]["probability"]) + diff, 8)
+        return {
+            "buckets": copied,
+            "truncation_applied": True,
+            "truncation_status": "OBSERVED_TAIL_BREACH",
+            "locked_min_settled_value": locked_min_settled_value,
+            "truncated_mass": round(truncated_mass, 8),
+            "feasible_prior_mass": round(feasible_mass, 12),
+            "tail_breach": True,
+            "override_regime_flag": "OBSERVED_TAIL_BREACH",
+            "override_position_scale": 0.0,
+        }
+
+    for idx in feasible_indices:
+        p = max(0.0, float(copied[idx].get("probability", 0.0)))
+        copied[idx]["probability"] = round(p / feasible_mass, 8)
+
+    diff = round(1.0 - sum(float(b["probability"]) for b in copied), 8)
+    if abs(diff) > 0:
+        peak_idx = max(feasible_indices, key=lambda i: float(copied[i]["probability"]))
+        copied[peak_idx]["probability"] = round(float(copied[peak_idx]["probability"]) + diff, 8)
+
+    return {
+        "buckets": copied,
+        "truncation_applied": True,
+        "truncation_status": "TRUNCATED_AND_RENORMALIZED",
+        "locked_min_settled_value": locked_min_settled_value,
+        "truncated_mass": round(truncated_mass, 8),
+        "feasible_prior_mass": round(feasible_mass, 8),
+        "tail_breach": False,
+        "override_regime_flag": None,
+        "override_position_scale": None,
     }

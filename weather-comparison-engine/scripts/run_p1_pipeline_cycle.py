@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ import httpx
 
 from weather_comparison_engine.probability.station_bucket_engine import (
     ModelForecastInput,
+    apply_observed_lower_bound_truncation,
     build_klga_2f_buckets,
     celsius_to_fahrenheit,
     evaluate_station_bucket_distribution,
@@ -174,6 +176,7 @@ def _evaluate_station_snapshot(
     default_station_code: str,
     bucket_mode: str,
     now: datetime,
+    intraday_obs_by_station: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     evaluations: list[dict[str, Any]] = []
     init_run = str(snapshot.get("init_run_utc") or now.replace(minute=0, second=0, microsecond=0).isoformat())
@@ -227,8 +230,67 @@ def _evaluate_station_snapshot(
         else:
             ev["bucket_unit"] = "celsius"
             ev["bucket_width_c"] = 1
+
+        station_tz = "America/New_York" if ev["station_code"] == "KLGA" else "Asia/Shanghai"
+        today_local = now.astimezone(ZoneInfo(station_tz)).date().isoformat()
+        obs_info = (intraday_obs_by_station or {}).get(ev["station_code"])
+        if ev["target_date"] == today_local and isinstance(obs_info, dict):
+            locked_val = obs_info.get("locked_min_settled_value")
+            if locked_val is not None:
+                trunc = apply_observed_lower_bound_truncation(
+                    ev["buckets"],
+                    locked_min_settled_value=locked_val,
+                    unit=ev["bucket_unit"],
+                )
+                ev["buckets"] = trunc["buckets"]
+                ev["observed_max_so_far"] = locked_val
+                ev["truncated_mass"] = trunc["truncated_mass"]
+                ev["truncation_applied"] = trunc["truncation_applied"]
+                ev["truncation_status"] = trunc["truncation_status"]
+                if trunc["tail_breach"]:
+                    ev["regime_flag"] = trunc["override_regime_flag"]
+                    ev["position_scale"] = trunc["override_position_scale"]
+            else:
+                ev["observed_max_so_far"] = None
+                ev["truncated_mass"] = 0.0
+                ev["truncation_applied"] = False
+                ev["truncation_status"] = str(obs_info.get("truncation_status") or "NOT_APPLIED")
+        else:
+            ev["observed_max_so_far"] = None
+            ev["truncated_mass"] = 0.0
+            ev["truncation_applied"] = False
+            ev["truncation_status"] = "FUTURE_DATE_NOT_TRUNCATED" if ev["target_date"] != today_local else "NOT_APPLIED"
+
         evaluations.append(ev)
     return evaluations
+
+
+def _fetch_live_intraday_obs_map(
+    station_codes: list[str],
+    *,
+    now: datetime,
+) -> dict[str, dict[str, Any]]:
+    rules_src = Path(__file__).resolve().parents[2] / "weather-rules-research" / "src"
+    if rules_src.exists() and str(rules_src) not in sys.path:
+        sys.path.insert(0, str(rules_src))
+    try:
+        from weather_rules_research.official_obs.intraday_obs_extractor import (
+            fetch_live_intraday_observed_max,
+        )
+    except Exception:
+        return {}
+
+    tz_map = {"ZSPD": "Asia/Shanghai", "KLGA": "America/New_York", "HKO": "Asia/Hong_Kong"}
+    out: dict[str, dict[str, Any]] = {}
+    for code in station_codes:
+        tz_name = tz_map.get(code, "UTC")
+        today_local = now.astimezone(ZoneInfo(tz_name)).date().isoformat()
+        out[code] = fetch_live_intraday_observed_max(
+            code,
+            target_local_date=today_local,
+            now_utc=now,
+        )
+    return out
 
 
 def run_p1_pipeline_cycle(
@@ -236,6 +298,8 @@ def run_p1_pipeline_cycle(
     *,
     now_utc: datetime | None = None,
     allow_live_klga_fetch: bool = False,
+    allow_live_intraday_obs: bool = False,
+    intraday_obs_by_station: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
     rules_dir = platform_root / "weather-rules-research" / "data" / "outputs"
@@ -249,6 +313,11 @@ def run_p1_pipeline_cycle(
     else:
         klga_snapshot = _read_json(klga_cache) or {}
 
+    obs_map = dict(intraday_obs_by_station or {})
+    if allow_live_intraday_obs and not obs_map:
+        live_codes = ["ZSPD"] + (["KLGA"] if klga_snapshot else [])
+        obs_map = _fetch_live_intraday_obs_map(live_codes, now=now)
+
     training_path = comp_dir / "training_samples.jsonl"
     training_events: list[dict[str, Any]] = []
     if training_path.exists():
@@ -256,7 +325,7 @@ def run_p1_pipeline_cycle(
             if line.strip():
                 training_events.append(json.loads(line))
 
-    # 1. Run P0.1 station_bucket_engine on ZSPD (1C) + KLGA (2F) using explicit named NWP models
+    # 1. Run P0.1 station_bucket_engine on ZSPD (1C) + KLGA (2F) + Step-1 intraday hard lower-bound truncation
     station_evaluations: list[dict[str, Any]] = []
     station_evaluations.extend(
         _evaluate_station_snapshot(
@@ -264,6 +333,7 @@ def run_p1_pipeline_cycle(
             default_station_code="ZSPD",
             bucket_mode="celsius_1c",
             now=now,
+            intraday_obs_by_station=obs_map,
         )
     )
     if klga_snapshot:
@@ -273,6 +343,7 @@ def run_p1_pipeline_cycle(
                 default_station_code="KLGA",
                 bucket_mode="fahrenheit_2f",
                 now=now,
+                intraday_obs_by_station=obs_map,
             )
         )
 
@@ -287,13 +358,14 @@ def run_p1_pipeline_cycle(
     station_cal_mode = family_gates["station_temperature"]["deployment_mode"]
 
     status_payload = {
-        "schema_version": "p1_pipeline_status.v2",
+        "schema_version": "p1_pipeline_status.v3",
         "generated_at": now.isoformat(),
         "best_match_used": False,
         "stations_evaluated": stations_evaluated,
         "regime_flag": primary_regime,
         "calibration_mode": station_cal_mode,
         "live_execution_authorized": False,
+        "intraday_truncation_enabled": True,
         "station_evaluations": station_evaluations,
         "family_graduation_gates": family_gates,
     }
@@ -313,16 +385,25 @@ def run_p1_pipeline_cycle(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run integrated P0/P1/P2 main pipeline cycle (ZSPD + KLGA).")
+    parser = argparse.ArgumentParser(description="Run integrated P0/P1/P2 main pipeline cycle (ZSPD + KLGA + Step-1 truncation).")
     parser.add_argument("--platform-root", type=Path, default=DEFAULT_PLATFORM_ROOT)
     parser.add_argument("--no-live-klga", action="store_true", help="Disable live KLGA NWP/TAF fetch")
+    parser.add_argument("--no-live-intraday-obs", action="store_true", help="Disable live intraday METAR truncation fetch")
     args = parser.parse_args()
-    res = run_p1_pipeline_cycle(args.platform_root, allow_live_klga_fetch=not args.no_live_klga)
+    res = run_p1_pipeline_cycle(
+        args.platform_root,
+        allow_live_klga_fetch=not args.no_live_klga,
+        allow_live_intraday_obs=not args.no_live_intraday_obs,
+    )
+    trunc_summary = [
+        f"{e['station_code']}({e['target_date']}):obs={e.get('observed_max_so_far')},trunc={e.get('truncation_applied')}"
+        for e in res["station_evaluations"]
+    ]
     print(
         f"[p1-pipeline] stations={res['stations_evaluated']} best_match_used={res['best_match_used']} "
         f"regime_flag={res['regime_flag']} calibration_mode={res['calibration_mode']} "
         f"wal={res['wal_journal_mode']} evals={len(res['station_evaluations'])} "
-        f"live_exec={res['live_execution_authorized']}"
+        f"live_exec={res['live_execution_authorized']} trunc={trunc_summary}"
     )
 
 
