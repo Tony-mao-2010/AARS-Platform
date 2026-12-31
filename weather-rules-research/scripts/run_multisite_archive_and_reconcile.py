@@ -208,6 +208,7 @@ def run_multisite_archive_and_reconcile(
                     raw_lines=day_lines,
                     archive_dir=archive_dir,
                     tz_name=tz_name,
+                    min_unique_local_hours=18,
                 )
                 archived_days.append(
                     {

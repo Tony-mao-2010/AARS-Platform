@@ -433,8 +433,8 @@ stations:
     lat: 33.6407
     lon: -84.4277
     verification_status: "VERIFIED_ORACLE"
-    oracle_audit_status: "ORACLE_AUDIT_PENDING"
-    oracle_audit_note: "6/7 complete days aligned on 2026-12-24..2026-12-30 (2026-12-24 quarantined: physical=45 vs gamma=64); excluded from graduation N_event until 7-14d 100% aligned"
+    oracle_audit_status: "AUDIT_PASSED_100PCT"
+    oracle_audit_note: "14/14 days 100% aligned on 2026-12-17..2026-12-30 via IEM full-day routine METAR vs Gamma (2026-12-24 cold-front 00:52 local high 64F matched Gamma 64-65F; prior 7d AWC rolling window had evicted 00:00-08:00 local hours)"
     contract_verified_date: "2026-12-31"
     contract_evidence:
       event_id: "1629740"

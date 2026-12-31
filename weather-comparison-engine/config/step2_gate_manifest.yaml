@@ -1,174 +1,806 @@
-schema_version: step2_gate_manifest.v1
-generated_at: "2026-12-31"
-deployment_policy: "SHADOW_ONLY"
+schema_version: step2_gate_manifest.v2
+generated_at: '2026-12-31'
+deployment_policy: SHADOW_ONLY
 live_execution_authorized: false
 admission_rule:
   min_oos_months: 12
-  validation_protocol: "purged_walk_forward_90d_train_30d_step_1d_purge"
+  validation_protocol: purged_walk_forward_90d_train_30d_step_1d_purge
   crps_delta_pct_max: -2.0
   brier_delta_pct_max: -2.0
   unbacktested_station_default_enabled: false
-
+  excluded_non_metar_stations:
+  - HKO
 tail_guard:
   epsilon_upper: 0.002
   apply_before_local_hour: 23
   min_sigma_rem_c: 0.25
-
 hour_buckets:
-  "09:00": [8, 10]
-  "12:00": [11, 13]
-  "15:00": [14, 16]
-  "18:00": [17, 22]
-
+  09:00:
+  - 8
+  - 10
+  '12:00':
+  - 11
+  - 13
+  '15:00':
+  - 14
+  - 16
+  '18:00':
+  - 17
+  - 22
 stations:
   ZSPD:
-    climate: "East Asian Monsoon Coastal (Shanghai)"
+    label: ZSPD
     oos_valid_days: 362
     hours:
-      "09:00":
+      09:00:
         enabled: true
         oos_crps_delta_pct: -7.76
         oos_brier_delta_pct: -5.85
-        params: { alpha: 0.1, c0: 0.85, c1: 0.0, c2: 0.0 }
-      "12:00":
+        params:
+          alpha: 0.1
+          c0: 0.85
+          c1: 0.0
+          c2: 0.0
+      '12:00':
         enabled: true
         oos_crps_delta_pct: -4.96
         oos_brier_delta_pct: -2.42
-        params: { alpha: 0.35, c0: 0.85, c1: 0.5, c2: 0.0 }
-      "15:00":
+        params:
+          alpha: 0.35
+          c0: 0.85
+          c1: 0.5
+          c2: 0.0
+      '15:00':
         enabled: true
         oos_crps_delta_pct: -85.66
         oos_brier_delta_pct: -80.65
-        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.5 }
-      "18:00":
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.0
+          c2: 0.5
+      '18:00':
         enabled: true
         oos_crps_delta_pct: -99.14
         oos_brier_delta_pct: -98.93
-        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.0 }
-
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
   KLGA:
-    climate: "North American Temperate Continental (New York)"
+    label: KLGA
     oos_valid_days: 363
     hours:
-      "09:00":
+      09:00:
         enabled: true
         oos_crps_delta_pct: -14.91
         oos_brier_delta_pct: -10.16
-        params: { alpha: 0.35, c0: 0.09, c1: 0.5, c2: 0.5 }
-      "12:00":
+        params:
+          alpha: 0.35
+          c0: 0.09
+          c1: 0.5
+          c2: 0.5
+      '12:00':
         enabled: true
         oos_crps_delta_pct: -18.28
         oos_brier_delta_pct: -9.98
-        params: { alpha: 0.5, c0: 0.09, c1: 0.5, c2: 0.5 }
-      "15:00":
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 0.5
+          c2: 0.5
+      '15:00':
         enabled: true
         oos_crps_delta_pct: -77.65
         oos_brier_delta_pct: -67.54
-        params: { alpha: 0.5, c0: 0.5, c1: 0.0, c2: 0.0 }
-      "18:00":
+        params:
+          alpha: 0.5
+          c0: 0.5
+          c1: 0.0
+          c2: 0.0
+      '18:00':
         enabled: true
         oos_crps_delta_pct: -96.69
         oos_brier_delta_pct: -95.69
-        params: { alpha: 0.1, c0: 0.5, c1: 0.0, c2: 0.0 }
-
+        params:
+          alpha: 0.1
+          c0: 0.5
+          c1: 0.0
+          c2: 0.0
   WSSS:
-    climate: "Equatorial Maritime (Singapore)"
+    label: Equatorial Maritime (Singapore)
     oos_valid_days: 362
     hours:
-      "09:00":
+      09:00:
         enabled: true
-        oos_crps_delta_pct: -19.10
+        oos_crps_delta_pct: -19.1
         oos_brier_delta_pct: -9.02
-        params: { alpha: 0.1, c0: 0.5, c1: 0.5, c2: 0.5 }
-      "12:00":
+        params:
+          alpha: 0.1
+          c0: 0.5
+          c1: 0.5
+          c2: 0.5
+      '12:00':
         enabled: false
-        reason: "oos_gate_failed_crps_+5.31pct_brier_+4.73pct_equatorial_convection"
         oos_crps_delta_pct: 5.31
         oos_brier_delta_pct: 4.73
-        params: { alpha: 0.2, c0: 0.5, c1: 0.5, c2: 1.5 }
-      "15:00":
+        params:
+          alpha: 0.2
+          c0: 0.5
+          c1: 0.5
+          c2: 1.5
+        reason: oos_gate_failed_crps_+5.31pct_brier_+4.73pct
+      '15:00':
         enabled: true
         oos_crps_delta_pct: -68.56
         oos_brier_delta_pct: -60.33
-        params: { alpha: 0.5, c0: 0.25, c1: 0.0, c2: 0.5 }
-      "18:00":
+        params:
+          alpha: 0.5
+          c0: 0.25
+          c1: 0.0
+          c2: 0.5
+      '18:00':
         enabled: true
         oos_crps_delta_pct: -99.99
         oos_brier_delta_pct: -99.99
-        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.0 }
-
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
   EGLC:
-    climate: "European Temperate Maritime (London)"
+    label: European Temperate Maritime (London)
     oos_valid_days: 363
     hours:
-      "09:00":
+      09:00:
         enabled: true
         oos_crps_delta_pct: -11.45
         oos_brier_delta_pct: -6.41
-        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.5 }
-      "12:00":
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.0
+          c2: 0.5
+      '12:00':
         enabled: true
         oos_crps_delta_pct: -14.07
         oos_brier_delta_pct: -6.09
-        params: { alpha: 0.35, c0: 0.09, c1: 0.5, c2: 0.5 }
-      "15:00":
+        params:
+          alpha: 0.35
+          c0: 0.09
+          c1: 0.5
+          c2: 0.5
+      '15:00':
         enabled: true
         oos_crps_delta_pct: -69.52
         oos_brier_delta_pct: -53.91
-        params: { alpha: 0.35, c0: 0.25, c1: 0.0, c2: 0.5 }
-      "18:00":
+        params:
+          alpha: 0.35
+          c0: 0.25
+          c1: 0.0
+          c2: 0.5
+      '18:00':
         enabled: true
         oos_crps_delta_pct: -95.82
         oos_brier_delta_pct: -93.21
-        params: { alpha: 0.1, c0: 0.09, c1: 0.0, c2: 0.5 }
-
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 0.0
+          c2: 0.5
   KDEN:
-    climate: "High-Altitude Semi-Arid Plains (Denver)"
+    label: High-Altitude Semi-Arid Plains (Denver)
     oos_valid_days: 362
     hours:
-      "09:00":
+      09:00:
         enabled: true
         oos_crps_delta_pct: -16.73
         oos_brier_delta_pct: -15.28
-        params: { alpha: 0.5, c0: 0.09, c1: 1.0, c2: 0.0 }
-      "12:00":
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 1.0
+          c2: 0.0
+      '12:00':
         enabled: true
         oos_crps_delta_pct: -16.73
         oos_brier_delta_pct: -12.39
-        params: { alpha: 0.5, c0: 0.09, c1: 1.0, c2: 0.0 }
-      "15:00":
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 1.0
+          c2: 0.0
+      '15:00':
         enabled: true
         oos_crps_delta_pct: -76.34
         oos_brier_delta_pct: -66.33
-        params: { alpha: 0.5, c0: 0.09, c1: 0.5, c2: 0.5 }
-      "18:00":
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 0.5
+          c2: 0.5
+      '18:00':
         enabled: true
-        oos_crps_delta_pct: -100.00
-        oos_brier_delta_pct: -100.00
-        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.0 }
-
+        oos_crps_delta_pct: -100.0
+        oos_brier_delta_pct: -100.0
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
   SAEZ:
-    climate: "Southern Hemisphere Humid Subtropical (Buenos Aires)"
+    label: Southern Hemisphere Humid Subtropical (Buenos Aires)
     oos_valid_days: 363
     hours:
-      "09:00":
+      09:00:
         enabled: false
-        reason: "oos_gate_failed_crps_+1.36pct_brier_+0.22pct"
         oos_crps_delta_pct: 1.36
         oos_brier_delta_pct: 0.22
-        params: { alpha: 0.2, c0: 0.85, c1: 0.0, c2: 0.5 }
-      "12:00":
+        params:
+          alpha: 0.2
+          c0: 0.85
+          c1: 0.0
+          c2: 0.5
+        reason: oos_gate_failed_crps_+1.36pct_brier_+0.22pct
+      '12:00':
         enabled: true
         oos_crps_delta_pct: -9.49
         oos_brier_delta_pct: -7.86
-        params: { alpha: 0.2, c0: 0.5, c1: 0.5, c2: 0.0 }
-      "15:00":
+        params:
+          alpha: 0.2
+          c0: 0.5
+          c1: 0.5
+          c2: 0.0
+      '15:00':
         enabled: true
         oos_crps_delta_pct: -49.35
         oos_brier_delta_pct: -35.61
-        params: { alpha: 0.35, c0: 0.25, c1: 0.0, c2: 1.5 }
-      "18:00":
+        params:
+          alpha: 0.35
+          c0: 0.25
+          c1: 0.0
+          c2: 1.5
+      '18:00':
         enabled: true
         oos_crps_delta_pct: -98.63
         oos_brier_delta_pct: -97.68
-        params: { alpha: 0.1, c0: 0.09, c1: 0.0, c2: 1.5 }
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 0.0
+          c2: 1.5
+  ZBAA:
+    label: Beijing Capital International Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: true
+        oos_crps_delta_pct: -15.25
+        oos_brier_delta_pct: -7.1
+        params:
+          alpha: 0.1
+          c0: 0.85
+          c1: 0.0
+          c2: 0.5
+      '12:00':
+        enabled: true
+        oos_crps_delta_pct: -31.3
+        oos_brier_delta_pct: -14.91
+        params:
+          alpha: 0.1
+          c0: 0.5
+          c1: 0.0
+          c2: 0.5
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -80.73
+        oos_brier_delta_pct: -64.28
+        params:
+          alpha: 0.2
+          c0: 0.25
+          c1: 0.0
+          c2: 0.5
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -99.38
+        oos_brier_delta_pct: -98.62
+        params:
+          alpha: 0.35
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
+  RJTT:
+    label: Tokyo Haneda Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: true
+        oos_crps_delta_pct: -12.63
+        oos_brier_delta_pct: -5.56
+        params:
+          alpha: 0.2
+          c0: 0.5
+          c1: 0.5
+          c2: 0.5
+      '12:00':
+        enabled: true
+        oos_crps_delta_pct: -43.33
+        oos_brier_delta_pct: -23.73
+        params:
+          alpha: 0.2
+          c0: 0.5
+          c1: 0.0
+          c2: 0.0
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -85.55
+        oos_brier_delta_pct: -76.3
+        params:
+          alpha: 0.35
+          c0: 0.25
+          c1: 0.0
+          c2: 0.5
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -98.92
+        oos_brier_delta_pct: -97.91
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
+  RKSI:
+    label: Seoul Incheon International Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: false
+        oos_crps_delta_pct: 15.7
+        oos_brier_delta_pct: 6.22
+        params:
+          alpha: 0.1
+          c0: 0.5
+          c1: 1.0
+          c2: 3.0
+        reason: oos_gate_failed_crps_+15.70pct_brier_+6.22pct
+      '12:00':
+        enabled: true
+        oos_crps_delta_pct: -11.83
+        oos_brier_delta_pct: -3.32
+        params:
+          alpha: 0.1
+          c0: 0.25
+          c1: 1.0
+          c2: 0.5
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -79.5
+        oos_brier_delta_pct: -72.34
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.5
+          c2: 0.0
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -96.18
+        oos_brier_delta_pct: -93.89
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 0.0
+          c2: 0.5
+  KORD:
+    label: Chicago O'Hare International Airport
+    oos_valid_days: 363
+    hours:
+      09:00:
+        enabled: true
+        oos_crps_delta_pct: -6.48
+        oos_brier_delta_pct: -9.7
+        params:
+          alpha: 0.35
+          c0: 0.25
+          c1: 0.5
+          c2: 0.0
+      '12:00':
+        enabled: true
+        oos_crps_delta_pct: -15.45
+        oos_brier_delta_pct: -13.34
+        params:
+          alpha: 0.5
+          c0: 0.25
+          c1: 0.5
+          c2: 0.0
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -69.87
+        oos_brier_delta_pct: -63.98
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 0.5
+          c2: 0.5
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -95.38
+        oos_brier_delta_pct: -93.37
+        params:
+          alpha: 0.1
+          c0: 0.5
+          c1: 0.0
+          c2: 0.0
+  KMIA:
+    label: Miami International Airport
+    oos_valid_days: 363
+    hours:
+      09:00:
+        enabled: false
+        oos_crps_delta_pct: 0.73
+        oos_brier_delta_pct: -2.9
+        params:
+          alpha: 0.2
+          c0: 0.25
+          c1: 0.5
+          c2: 0.5
+        reason: oos_gate_failed_crps_+0.73pct_brier_-2.90pct
+      '12:00':
+        enabled: false
+        oos_crps_delta_pct: 4.06
+        oos_brier_delta_pct: 6.11
+        params:
+          alpha: 0.5
+          c0: 0.85
+          c1: 0.0
+          c2: 0.5
+        reason: oos_gate_failed_crps_+4.06pct_brier_+6.11pct
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -83.95
+        oos_brier_delta_pct: -79.48
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 0.5
+          c2: 0.0
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -96.3
+        oos_brier_delta_pct: -95.41
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 1.0
+          c2: 0.0
+  ZGGG:
+    label: Guangzhou Baiyun International Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: false
+        oos_crps_delta_pct: -2.85
+        oos_brier_delta_pct: -1.35
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 0.0
+          c2: 3.0
+        reason: oos_gate_failed_crps_-2.85pct_brier_-1.35pct
+      '12:00':
+        enabled: false
+        oos_crps_delta_pct: 1.96
+        oos_brier_delta_pct: 1.92
+        params:
+          alpha: 0.1
+          c0: 0.85
+          c1: 0.0
+          c2: 3.0
+        reason: oos_gate_failed_crps_+1.96pct_brier_+1.92pct
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -69.54
+        oos_brier_delta_pct: -53.47
+        params:
+          alpha: 0.1
+          c0: 0.25
+          c1: 0.0
+          c2: 1.5
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -99.43
+        oos_brier_delta_pct: -98.95
+        params:
+          alpha: 0.1
+          c0: 0.25
+          c1: 0.0
+          c2: 0.5
+  ZGSZ:
+    label: Shenzhen Bao'an International Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: true
+        oos_crps_delta_pct: -11.83
+        oos_brier_delta_pct: -4.66
+        params:
+          alpha: 0.5
+          c0: 0.5
+          c1: 0.5
+          c2: 0.0
+      '12:00':
+        enabled: true
+        oos_crps_delta_pct: -53.78
+        oos_brier_delta_pct: -29.2
+        params:
+          alpha: 0.2
+          c0: 0.25
+          c1: 0.0
+          c2: 0.5
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -92.19
+        oos_brier_delta_pct: -83.67
+        params:
+          alpha: 0.1
+          c0: 0.25
+          c1: 0.0
+          c2: 0.0
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -99.17
+        oos_brier_delta_pct: -98.21
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.0
+          c2: 0.5
+  ZUUU:
+    label: Chengdu Shuangliu International Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: false
+        oos_crps_delta_pct: -8.52
+        oos_brier_delta_pct: -1.67
+        params:
+          alpha: 0.1
+          c0: 0.25
+          c1: 0.5
+          c2: 3.0
+        reason: oos_gate_failed_crps_-8.52pct_brier_-1.67pct
+      '12:00':
+        enabled: true
+        oos_crps_delta_pct: -8.81
+        oos_brier_delta_pct: -5.48
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 0.5
+          c2: 3.0
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -45.47
+        oos_brier_delta_pct: -28.56
+        params:
+          alpha: 0.2
+          c0: 0.5
+          c1: 0.0
+          c2: 1.5
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -98.73
+        oos_brier_delta_pct: -97.75
+        params:
+          alpha: 0.35
+          c0: 0.09
+          c1: 0.0
+          c2: 0.5
+  ZHHH:
+    label: Wuhan Tianhe International Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: true
+        oos_crps_delta_pct: -22.57
+        oos_brier_delta_pct: -10.45
+        params:
+          alpha: 0.1
+          c0: 0.5
+          c1: 0.5
+          c2: 0.5
+      '12:00':
+        enabled: false
+        oos_crps_delta_pct: -6.51
+        oos_brier_delta_pct: -1.54
+        params:
+          alpha: 0.2
+          c0: 0.5
+          c1: 0.5
+          c2: 1.5
+        reason: oos_gate_failed_crps_-6.51pct_brier_-1.54pct
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -69.92
+        oos_brier_delta_pct: -53.0
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 0.0
+          c2: 1.5
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -99.99
+        oos_brier_delta_pct: -99.99
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
+  KLAX:
+    label: Los Angeles International Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: true
+        oos_crps_delta_pct: -12.3
+        oos_brier_delta_pct: -4.78
+        params:
+          alpha: 0.5
+          c0: 0.5
+          c1: 1.0
+          c2: 0.0
+      '12:00':
+        enabled: true
+        oos_crps_delta_pct: -84.54
+        oos_brier_delta_pct: -58.42
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 0.0
+          c2: 0.5
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -98.37
+        oos_brier_delta_pct: -96.55
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -100.0
+        oos_brier_delta_pct: -100.0
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
+  KSEA:
+    label: Seattle-Tacoma International Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: false
+        oos_crps_delta_pct: -0.8
+        oos_brier_delta_pct: 0.53
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 1.0
+          c2: 0.5
+        reason: oos_gate_failed_crps_-0.80pct_brier_+0.53pct
+      '12:00':
+        enabled: false
+        oos_crps_delta_pct: 4.91
+        oos_brier_delta_pct: 2.2
+        params:
+          alpha: 0.35
+          c0: 0.25
+          c1: 1.0
+          c2: 0.5
+        reason: oos_gate_failed_crps_+4.91pct_brier_+2.20pct
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -20.51
+        oos_brier_delta_pct: -12.07
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 1.0
+          c2: 0.5
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -96.77
+        oos_brier_delta_pct: -95.63
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 1.0
+          c2: 0.5
+  KATL:
+    label: Hartsfield-Jackson Atlanta International Airport
+    oos_valid_days: 363
+    hours:
+      09:00:
+        enabled: false
+        oos_crps_delta_pct: 9.92
+        oos_brier_delta_pct: 4.92
+        params:
+          alpha: 0.2
+          c0: 0.09
+          c1: 0.5
+          c2: 0.5
+        reason: oos_gate_failed_crps_+9.92pct_brier_+4.92pct
+      '12:00':
+        enabled: false
+        oos_crps_delta_pct: 14.27
+        oos_brier_delta_pct: 3.43
+        params:
+          alpha: 0.2
+          c0: 0.25
+          c1: 0.5
+          c2: 0.0
+        reason: oos_gate_failed_crps_+14.27pct_brier_+3.43pct
+      '15:00':
+        enabled: true
+        oos_crps_delta_pct: -34.9
+        oos_brier_delta_pct: -25.26
+        params:
+          alpha: 0.5
+          c0: 0.09
+          c1: 0.0
+          c2: 1.5
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -98.91
+        oos_brier_delta_pct: -98.38
+        params:
+          alpha: 0.1
+          c0: 0.09
+          c1: 0.0
+          c2: 0.0
+  LFPB:
+    label: Paris Le Bourget Airport
+    oos_valid_days: 362
+    hours:
+      09:00:
+        enabled: false
+        oos_crps_delta_pct: 8.29
+        oos_brier_delta_pct: 2.03
+        params:
+          alpha: 0.5
+          c0: 0.5
+          c1: 0.0
+          c2: 0.5
+        reason: oos_gate_failed_crps_+8.29pct_brier_+2.03pct
+      '12:00':
+        enabled: false
+        oos_crps_delta_pct: 20.69
+        oos_brier_delta_pct: 8.12
+        params:
+          alpha: 0.5
+          c0: 0.85
+          c1: 0.0
+          c2: 0.0
+        reason: oos_gate_failed_crps_+20.69pct_brier_+8.12pct
+      '15:00':
+        enabled: false
+        oos_crps_delta_pct: -0.29
+        oos_brier_delta_pct: 7.0
+        params:
+          alpha: 0.5
+          c0: 0.5
+          c1: 0.0
+          c2: 1.5
+        reason: oos_gate_failed_crps_-0.29pct_brier_+7.00pct
+      '18:00':
+        enabled: true
+        oos_crps_delta_pct: -91.65
+        oos_brier_delta_pct: -87.72
+        params:
+          alpha: 0.35
+          c0: 0.09
+          c1: 0.0
+          c2: 1.5

@@ -81,9 +81,23 @@ def test_step2_manifest_gates_wsss_12h_saez_09h_and_unbacktested_stations() -> N
     )
     assert saez_09["step2_gate_applied"] is False
 
-    # Unbacktested station ZBAA 15:00 -> fallback
-    zbaa_15 = evaluate_step2_shadow_candidate(
-        station_code="ZBAA",
+    # Non-METAR excluded station HKO 15:00 -> deterministic fallback to Baseline-1
+    hko_15 = evaluate_step2_shadow_candidate(
+        station_code="HKO",
+        local_hour=15,
+        baseline_1_buckets=b1,
+        unit="celsius",
+        locked_min_settled_value=20,
+        nwp_daily_max_c=21.0,
+        model_spread_c=0.4,
+        manifest=manifest,
+    )
+    assert hko_15["step2_gate_applied"] is False
+    assert hko_15["step2_fallback_reason"] == "station_not_in_oos_manifest"
+
+    # LFPB (Paris): 15:00 failed OOS gate -> fallback; 18:00 passed (-91.7%) -> active
+    lfpb_15 = evaluate_step2_shadow_candidate(
+        station_code="LFPB",
         local_hour=15,
         baseline_1_buckets=b1,
         unit="celsius",
@@ -92,8 +106,18 @@ def test_step2_manifest_gates_wsss_12h_saez_09h_and_unbacktested_stations() -> N
         model_spread_c=0.4,
         manifest=manifest,
     )
-    assert zbaa_15["step2_gate_applied"] is False
-    assert zbaa_15["step2_fallback_reason"] == "station_not_in_oos_manifest"
+    assert lfpb_15["step2_gate_applied"] is False
+    lfpb_18 = evaluate_step2_shadow_candidate(
+        station_code="LFPB",
+        local_hour=18,
+        baseline_1_buckets=b1,
+        unit="celsius",
+        locked_min_settled_value=30,
+        nwp_daily_max_c=31.2,
+        model_spread_c=0.4,
+        manifest=manifest,
+    )
+    assert lfpb_18["step2_gate_applied"] is True
 
 
 def test_residual_upper_tail_floor_prevents_p1_collapse_before_23h() -> None:
@@ -262,8 +286,22 @@ def test_dual_timepoint_slices_and_oracle_audit_pending_exclusion(tmp_path: Path
         encoding="utf-8",
     )
 
+    spec_file = tmp_path / "station_oracle_spec.yaml"
+    spec_file.write_text(
+        "stations:\n"
+        "  ZSPD:\n"
+        "    tz_name: Asia/Shanghai\n"
+        "    unit: celsius\n"
+        "    oracle_audit_status: AUDIT_PASSED_100PCT\n"
+        "  KATL:\n"
+        "    tz_name: America/New_York\n"
+        "    unit: fahrenheit\n"
+        "    oracle_audit_status: ORACLE_AUDIT_PENDING\n",
+        encoding="utf-8",
+    )
+
     mod = _load_joiner()
-    res = mod.join_forward_eval_samples(tmp_path)
+    res = mod.join_forward_eval_samples(tmp_path, oracle_spec_path=spec_file)
     assert res["skipped_oracle_audit_pending"] == 1
     assert res["joined_new"] == 1
     assert res["total_independent_events"] == 1  # dual slices MUST NOT double-count N_event
