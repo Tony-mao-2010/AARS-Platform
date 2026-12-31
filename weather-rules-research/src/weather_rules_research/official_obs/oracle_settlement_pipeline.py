@@ -164,8 +164,9 @@ def archive_daily_raw_metar(
     peak_start_hour: int = 11,
     peak_end_hour: int = 17,
     max_missing_peak_hours: int = 2,
+    min_unique_local_hours: int = 0,
 ) -> dict[str, Any]:
-    """Append-only archive of daily raw METAR text + SHA-256 + peak-window completeness check."""
+    """Append-only archive of daily raw METAR text + SHA-256 + peak-window & full-day completeness check."""
     code = station_code.strip().upper()
     station_dir = archive_dir / code
     station_dir.mkdir(parents=True, exist_ok=True)
@@ -185,6 +186,7 @@ def archive_daily_raw_metar(
     tz = ZoneInfo(tz_name)
     parsed_routine: list[dict[str, Any]] = []
     peak_hours_covered: set[int] = set()
+    unique_local_hours_covered: set[int] = set()
     ref_year, ref_month, ref_day = (int(x) for x in local_date.split("-"))
 
     for ln in cleaned_lines:
@@ -193,17 +195,21 @@ def archive_daily_raw_metar(
             continue
         parsed_routine.append(parsed)
         if parsed["obs_hour_utc"] is not None:
-            # Map UTC hour onto local hour for peak-window check
+            # Map UTC hour onto local hour for peak-window & full-day coverage check
             utc_dt = datetime(ref_year, ref_month, ref_day, parsed["obs_hour_utc"], 0, tzinfo=timezone.utc)
             local_hour = utc_dt.astimezone(tz).hour
+            unique_local_hours_covered.add(local_hour)
             if peak_start_hour <= local_hour <= peak_end_hour:
                 peak_hours_covered.add(local_hour)
 
     expected_peak_hours = (peak_end_hour - peak_start_hour) + 1
     missing_peak_hours = max(0, expected_peak_hours - len(peak_hours_covered))
+    insufficient_full_day = (
+        min_unique_local_hours > 0 and len(unique_local_hours_covered) < min_unique_local_hours
+    )
     obs_quality_status = (
         "INCOMPLETE_OBS"
-        if missing_peak_hours > max_missing_peak_hours or not parsed_routine
+        if missing_peak_hours > max_missing_peak_hours or insufficient_full_day or not parsed_routine
         else "COMPLETE_OBS"
     )
 
@@ -221,6 +227,7 @@ def archive_daily_raw_metar(
         "sha256": sha256,
         "total_raw_lines": len(cleaned_lines),
         "routine_valid_count": len(parsed_routine),
+        "unique_local_hours_count": len(unique_local_hours_covered),
         "peak_window_hours": [peak_start_hour, peak_end_hour],
         "peak_hours_covered": sorted(peak_hours_covered),
         "missing_peak_hours": missing_peak_hours,

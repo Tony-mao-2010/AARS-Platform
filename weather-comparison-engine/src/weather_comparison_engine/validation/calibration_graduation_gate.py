@@ -17,6 +17,8 @@ from collections import defaultdict
 from typing import Any
 
 STATION_MIN_INDEPENDENT_EVENTS = 120
+STATION_MIN_CALENDAR_DAYS = 14
+STATION_RECOMMENDED_CALENDAR_DAYS = 21
 GRADUATION_MIN_BSS = 0.03
 CIRCUIT_BREAKER_WINDOW = 30
 CIRCUIT_BREAKER_MAX_ECE = 0.12
@@ -72,6 +74,46 @@ def _brier_and_logloss_and_ece(rows: list[dict[str, Any]], bucket_count: int = 1
         "log_loss_model": round(ll_m, 6),
         "log_loss_market": round(ll_mkt, 6),
         "ece": round(ece, 6),
+    }
+
+
+def _multiclass_brier_and_logloss(rows: list[dict[str, Any]]) -> dict[str, float | int | None]:
+    """Aggregate full-bucket multiclass Brier score and multiclass LogLoss over independent events."""
+    mc_brier_pairs = [
+        (float(r["multiclass_brier_model"]), float(r["multiclass_brier_market"]))
+        for r in rows
+        if r.get("multiclass_brier_model") is not None and r.get("multiclass_brier_market") is not None
+    ]
+    mc_ll_pairs = [
+        (float(r["multiclass_log_loss_model"]), float(r["multiclass_log_loss_market"]))
+        for r in rows
+        if r.get("multiclass_log_loss_model") is not None and r.get("multiclass_log_loss_market") is not None
+    ]
+    if not mc_brier_pairs and not mc_ll_pairs:
+        return {
+            "multiclass_sample_count": 0,
+            "multiclass_brier_model": None,
+            "multiclass_brier_market": None,
+            "multiclass_bss": None,
+            "multiclass_log_loss_model": None,
+            "multiclass_log_loss_market": None,
+        }
+    mc_bm = sum(x[0] for x in mc_brier_pairs) / len(mc_brier_pairs) if mc_brier_pairs else None
+    mc_bmkt = sum(x[1] for x in mc_brier_pairs) / len(mc_brier_pairs) if mc_brier_pairs else None
+    mc_bss = (
+        (1.0 - (mc_bm / mc_bmkt))
+        if (mc_bm is not None and mc_bmkt is not None and mc_bmkt > 1e-12)
+        else (0.0 if mc_bm is not None else None)
+    )
+    mc_llm = sum(x[0] for x in mc_ll_pairs) / len(mc_ll_pairs) if mc_ll_pairs else None
+    mc_llmkt = sum(x[1] for x in mc_ll_pairs) / len(mc_ll_pairs) if mc_ll_pairs else None
+    return {
+        "multiclass_sample_count": max(len(mc_brier_pairs), len(mc_ll_pairs)),
+        "multiclass_brier_model": round(mc_bm, 6) if mc_bm is not None else None,
+        "multiclass_brier_market": round(mc_bmkt, 6) if mc_bmkt is not None else None,
+        "multiclass_bss": round(mc_bss, 6) if mc_bss is not None else None,
+        "multiclass_log_loss_model": round(mc_llm, 6) if mc_llm is not None else None,
+        "multiclass_log_loss_market": round(mc_llmkt, 6) if mc_llmkt is not None else None,
     }
 
 
@@ -215,13 +257,43 @@ def evaluate_family_graduation_and_breaker(
     if psi > CIRCUIT_BREAKER_MAX_PSI:
         breaker_triggers.append(f"feature_psi_above_0.25:{psi}")
 
+    multiclass = _multiclass_brier_and_logloss(family_events)
+    unique_calendar_days = len(
+        {
+            str(e.get("target_date") or e.get("event_date") or "")
+            for e in family_events
+            if str(e.get("target_date") or e.get("event_date") or "")
+            not in {"", "single"}
+        }
+    )
+    min_required_calendar_days = (
+        STATION_MIN_CALENDAR_DAYS if market_family == "station_temperature" else 1
+    )
+
     graduation_blockers: list[str] = []
     if n_events < min_required_events:
         graduation_blockers.append(f"independent_events_below_min:{n_events}<{min_required_events}")
+    if market_family == "station_temperature" and unique_calendar_days < min_required_calendar_days:
+        graduation_blockers.append(
+            f"calendar_days_below_min:{unique_calendar_days}<{min_required_calendar_days}"
+        )
     if overall["bss"] is None or overall["bss"] <= GRADUATION_MIN_BSS:
         graduation_blockers.append(f"overall_bss_not_above_0.03:{overall['bss']}")
     if overall["ece"] is None or overall["ece"] > CIRCUIT_BREAKER_MAX_ECE:
         graduation_blockers.append(f"overall_ece_above_0.12:{overall['ece']}")
+    if multiclass["multiclass_sample_count"] > 0:
+        if multiclass["multiclass_bss"] is None or multiclass["multiclass_bss"] <= GRADUATION_MIN_BSS:
+            graduation_blockers.append(
+                f"multiclass_bss_not_above_0.03:{multiclass['multiclass_bss']}"
+            )
+        if (
+            multiclass["multiclass_log_loss_model"] is not None
+            and multiclass["multiclass_log_loss_market"] is not None
+            and multiclass["multiclass_log_loss_model"] > multiclass["multiclass_log_loss_market"]
+        ):
+            graduation_blockers.append(
+                f"multiclass_logloss_worse_than_market:{multiclass['multiclass_log_loss_model']}>{multiclass['multiclass_log_loss_market']}"
+            )
     if breaker_triggers:
         graduation_blockers.extend(breaker_triggers)
 
@@ -234,13 +306,22 @@ def evaluate_family_graduation_and_breaker(
         deployment_mode = "SHADOW_ONLY"
 
     return {
-        "schema_version": "calibration_graduation_gate.v1",
+        "schema_version": "calibration_graduation_gate.v2",
         "market_family": market_family,
         "calibration_method_policy": calibration_method_policy,
         "two_param_platt_allowed": not is_macro,
         "independent_event_count": n_events,
         "min_required_events": min_required_events,
+        "calendar_days_count": unique_calendar_days,
+        "min_required_calendar_days": min_required_calendar_days,
+        "recommended_calendar_days": STATION_RECOMMENDED_CALENDAR_DAYS if market_family == "station_temperature" else 1,
+        "calendar_days_progress_to_21d": round(
+            min(1.0, unique_calendar_days / float(STATION_RECOMMENDED_CALENDAR_DAYS)), 4
+        )
+        if market_family == "station_temperature"
+        else 1.0,
         "overall_metrics": overall,
+        "multiclass_metrics": multiclass,
         "horizon_metrics": horizon_metrics,
         "rolling_30_metrics": rolling,
         "feature_psi": psi,
