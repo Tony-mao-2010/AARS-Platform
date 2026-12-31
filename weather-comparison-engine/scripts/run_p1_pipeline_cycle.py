@@ -1,7 +1,8 @@
-"""P1/P2 Main Pipeline Wiring: explicit NWP + Student-t bucket engine (ZSPD 1°C + KLGA 2°F) + graduation gate -> SQLite WAL + read-only JSON.
+"""P1/P2 Main Pipeline Wiring: explicit NWP + Student-t bucket engine (all VERIFIED_ORACLE stations) + Step-1 intraday truncation + graduation gate -> SQLite WAL + read-only JSON.
 
-Eliminates isolated modules by wiring station_bucket_engine, calibration_graduation_gate,
-and WalStateStore into a single auditable cycle invoked by ops-sync.
+Supports ZSPD (1°C), KLGA/KORD/KMIA (2°F), ZBAA/RJTT/RKSI/WSSS/EGLC (1°C), and HKO (floor_0.1c_bucket, no METAR fallback).
+Uses 30-minute TTL cache for Open-Meteo explicit NWP (ecmwf_ifs025 + gfs_seamless, best_match_used=False)
+and single-request batched AWC METAR fetch for fast 60s ops-sync execution.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
+import yaml
 
 from weather_comparison_engine.probability.station_bucket_engine import (
     ModelForecastInput,
@@ -22,6 +24,7 @@ from weather_comparison_engine.probability.station_bucket_engine import (
     build_klga_2f_buckets,
     celsius_to_fahrenheit,
     evaluate_station_bucket_distribution,
+    parse_polymarket_bucket_spec,
 )
 from weather_comparison_engine.storage.wal_state_store import WalStateStore
 from weather_comparison_engine.validation.calibration_graduation_gate import (
@@ -29,10 +32,11 @@ from weather_comparison_engine.validation.calibration_graduation_gate import (
 )
 
 DEFAULT_PLATFORM_ROOT = Path("/home/antigravity/bujjikojinki-Tony/AARS-Platform")
+DEFAULT_ORACLE_SPEC_PATH = Path(__file__).resolve().parents[2] / "weather-rules-research" / "config" / "station_oracle_spec.yaml"
 KLGA_LAT = 40.7769
 KLGA_LON = -73.8740
 KLGA_TZ = "America/New_York"
-KLGA_CACHE_TTL_SECONDS = 1800
+STATION_CACHE_TTL_SECONDS = 1800
 _TAF_TX_RE = re.compile(r"TX(?P<neg>M?)(?P<val>\d{2})/(?P<day>\d{2})(?P<hour>\d{2})Z")
 
 
@@ -42,7 +46,13 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _default_celsius_buckets(center: int) -> list[dict[str, Any]]:
+def _default_celsius_buckets(center: int, *, bucket_mapping: str = "half_int_round") -> list[dict[str, Any]]:
+    if bucket_mapping == "floor_0.1c_bucket":
+        buckets = [parse_polymarket_bucket_spec(f"<={center - 3}°C", bucket_mapping="floor_0.1c_bucket")]
+        for k in range(center - 2, center + 3):
+            buckets.append(parse_polymarket_bucket_spec(f"{k}°C", bucket_mapping="floor_0.1c_bucket"))
+        buckets.append(parse_polymarket_bucket_spec(f">={center + 3}°C", bucket_mapping="floor_0.1c_bucket"))
+        return buckets
     buckets = [{"label": f"<={center - 3}C", "lower_c": None, "upper_c": center - 2.5}]
     for k in range(center - 2, center + 3):
         buckets.append({"label": f"{k}C", "lower_c": k - 0.5, "upper_c": k + 0.5})
@@ -75,13 +85,30 @@ def _parse_taf_max_by_local_date(raw_taf: str, tz_name: str, now_utc: datetime) 
     return out
 
 
-def fetch_klga_explicit_snapshot(
+def _load_verified_station_specs(spec_path: Path = DEFAULT_ORACLE_SPEC_PATH) -> list[dict[str, Any]]:
+    if not spec_path.exists():
+        return [
+            {"station_code": "ZSPD", "tz_name": "Asia/Shanghai", "unit": "celsius", "bucket_mode": "celsius_1c"},
+            {"station_code": "KLGA", "tz_name": "America/New_York", "unit": "fahrenheit", "bucket_mode": "fahrenheit_2f", "lat": KLGA_LAT, "lon": KLGA_LON},
+        ]
+    raw = yaml.safe_load(spec_path.read_text(encoding="utf-8")) or {}
+    out: list[dict[str, Any]] = []
+    for code, cfg in (raw.get("stations") or {}).items():
+        if isinstance(cfg, dict) and cfg.get("verification_status") == "VERIFIED_ORACLE":
+            entry = dict(cfg)
+            entry["station_code"] = str(code).upper()
+            out.append(entry)
+    return out
+
+
+def fetch_station_explicit_snapshot(
+    spec: dict[str, Any],
     cache_path: Path,
     *,
     now_utc: datetime,
-    ttl_seconds: int = KLGA_CACHE_TTL_SECONDS,
+    ttl_seconds: int = STATION_CACHE_TTL_SECONDS,
 ) -> dict[str, Any] | None:
-    """Fetch explicit NWP (ecmwf_ifs025 + gfs_seamless, NO best_match) + KLGA TAF with local TTL cache."""
+    """Fetch explicit NWP (ecmwf_ifs025 + gfs_seamless, NO best_match) + optional TAF with local TTL cache."""
     cached = _read_json(cache_path)
     if isinstance(cached, dict) and cached.get("updated_at"):
         try:
@@ -91,16 +118,24 @@ def fetch_klga_explicit_snapshot(
         except ValueError:
             pass
 
+    code = str(spec["station_code"]).upper()
+    lat = spec.get("lat")
+    lon = spec.get("lon")
+    tz_name = str(spec.get("tz_name") or "UTC")
+    if lat is None or lon is None:
+        return cached if isinstance(cached, dict) else None
+
+    forbid_metar = bool(spec.get("forbid_metar_fallback") or spec.get("fetcher_type") == "hko_daily_extract")
     try:
-        with httpx.Client(timeout=8.0) as client:
+        with httpx.Client(timeout=10.0) as client:
             om_resp = client.get(
                 "https://api.open-meteo.com/v1/forecast",
                 params={
-                    "latitude": KLGA_LAT,
-                    "longitude": KLGA_LON,
+                    "latitude": float(lat),
+                    "longitude": float(lon),
                     "daily": "temperature_2m_max,wind_direction_10m_dominant",
                     "models": "ecmwf_ifs025,gfs_seamless",
-                    "timezone": KLGA_TZ,
+                    "timezone": tz_name,
                     "forecast_days": 3,
                 },
             )
@@ -108,15 +143,16 @@ def fetch_klga_explicit_snapshot(
             om = om_resp.json()
 
             taf_raw = ""
-            try:
-                taf_resp = client.get(
-                    "https://aviationweather.gov/api/data/taf",
-                    params={"ids": "KLGA", "format": "raw"},
-                )
-                if taf_resp.status_code == 200:
-                    taf_raw = taf_resp.text.strip()
-            except Exception:
-                taf_raw = ""
+            if not forbid_metar:
+                try:
+                    taf_resp = client.get(
+                        "https://aviationweather.gov/api/data/taf",
+                        params={"ids": code, "format": "raw"},
+                    )
+                    if taf_resp.status_code == 200:
+                        taf_raw = taf_resp.text.strip()
+                except Exception:
+                    taf_raw = ""
     except Exception:
         return cached if isinstance(cached, dict) else None
 
@@ -130,7 +166,7 @@ def fetch_klga_explicit_snapshot(
         or daily.get("wind_direction_10m_dominant")
         or []
     )
-    taf_by_date = _parse_taf_max_by_local_date(taf_raw, KLGA_TZ, now_utc)
+    taf_by_date = _parse_taf_max_by_local_date(taf_raw, tz_name, now_utc) if taf_raw else {}
 
     outlook: list[dict[str, Any]] = []
     for i, d_str in enumerate(dates[:2]):
@@ -151,10 +187,10 @@ def fetch_klga_explicit_snapshot(
 
     snapshot = {
         "schema_version": "station_taf_bias_snapshot.v2",
-        "station_code": "KLGA",
-        "station_name": "LaGuardia Airport Station",
-        "unit": "fahrenheit",
-        "bucket_width_f": 2,
+        "station_code": code,
+        "station_name": spec.get("station_name", code),
+        "unit": spec.get("unit", "celsius"),
+        "tz_name": tz_name,
         "updated_at": now_utc.isoformat(),
         "init_run_utc": now_utc.replace(minute=0, second=0, microsecond=0).isoformat(),
         "best_match_used": False,
@@ -170,12 +206,36 @@ def fetch_klga_explicit_snapshot(
     return snapshot
 
 
+def fetch_klga_explicit_snapshot(
+    cache_path: Path,
+    *,
+    now_utc: datetime,
+    ttl_seconds: int = STATION_CACHE_TTL_SECONDS,
+) -> dict[str, Any] | None:
+    """Backward-compatible wrapper for KLGA explicit NWP + TAF snapshot fetch."""
+    return fetch_station_explicit_snapshot(
+        {
+            "station_code": "KLGA",
+            "station_name": "LaGuardia Airport Station",
+            "lat": KLGA_LAT,
+            "lon": KLGA_LON,
+            "tz_name": KLGA_TZ,
+            "unit": "fahrenheit",
+        },
+        cache_path,
+        now_utc=now_utc,
+        ttl_seconds=ttl_seconds,
+    )
+
+
 def _evaluate_station_snapshot(
     snapshot: dict[str, Any],
     *,
     default_station_code: str,
     bucket_mode: str,
+    tz_name: str,
     now: datetime,
+    bucket_mapping: str = "half_int_round",
     intraday_obs_by_station: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     evaluations: list[dict[str, Any]] = []
@@ -209,8 +269,8 @@ def _evaluate_station_snapshot(
             has_t_group = True
         else:
             center_c = round(mean_c)
-            buckets = _default_celsius_buckets(center_c)
-            has_t_group = False
+            buckets = _default_celsius_buckets(center_c, bucket_mapping=bucket_mapping)
+            has_t_group = bucket_mapping == "floor_0.1c_bucket"
 
         ev = evaluate_station_bucket_distribution(
             station_code=str(snapshot.get("station_code") or default_station_code),
@@ -230,9 +290,9 @@ def _evaluate_station_snapshot(
         else:
             ev["bucket_unit"] = "celsius"
             ev["bucket_width_c"] = 1
+        ev["bucket_mapping"] = bucket_mapping
 
-        station_tz = "America/New_York" if ev["station_code"] == "KLGA" else "Asia/Shanghai"
-        today_local = now.astimezone(ZoneInfo(station_tz)).date().isoformat()
+        today_local = now.astimezone(ZoneInfo(tz_name)).date().isoformat()
         obs_info = (intraday_obs_by_station or {}).get(ev["station_code"])
         if ev["target_date"] == today_local and isinstance(obs_info, dict):
             locked_val = obs_info.get("locked_min_settled_value")
@@ -241,6 +301,7 @@ def _evaluate_station_snapshot(
                     ev["buckets"],
                     locked_min_settled_value=locked_val,
                     unit=ev["bucket_unit"],
+                    bucket_mapping=bucket_mapping,
                 )
                 ev["buckets"] = trunc["buckets"]
                 ev["observed_max_so_far"] = locked_val
@@ -266,7 +327,7 @@ def _evaluate_station_snapshot(
 
 
 def _fetch_live_intraday_obs_map(
-    station_codes: list[str],
+    station_specs: list[dict[str, Any]],
     *,
     now: datetime,
 ) -> dict[str, dict[str, Any]]:
@@ -275,18 +336,61 @@ def _fetch_live_intraday_obs_map(
         sys.path.insert(0, str(rules_src))
     try:
         from weather_rules_research.official_obs.intraday_obs_extractor import (
-            fetch_live_intraday_observed_max,
+            AWC_RAW_METAR_URL,
+            extract_intraday_observed_max_from_raw_metar,
         )
     except Exception:
         return {}
 
-    tz_map = {"ZSPD": "Asia/Shanghai", "KLGA": "America/New_York", "HKO": "Asia/Hong_Kong"}
+    metar_specs = [
+        s for s in station_specs
+        if not (s.get("forbid_metar_fallback") or s.get("fetcher_type") == "hko_daily_extract")
+    ]
+    non_metar_specs = [
+        s for s in station_specs
+        if s.get("forbid_metar_fallback") or s.get("fetcher_type") == "hko_daily_extract"
+    ]
+
+    # Single batched AWC METAR request across all METAR stations for low latency
+    lines_by_code: dict[str, list[str]] = {s["station_code"]: [] for s in metar_specs}
+    if metar_specs:
+        ids_csv = ",".join(s["station_code"] for s in metar_specs)
+        try:
+            with httpx.Client(timeout=10.0, headers={"User-Agent": "AARS-Research/1.0"}) as client:
+                resp = client.get(
+                    AWC_RAW_METAR_URL,
+                    params={"ids": ids_csv, "format": "raw", "hours": 26},
+                )
+                resp.raise_for_status()
+                for ln in resp.text.splitlines():
+                    s_ln = ln.strip()
+                    if not s_ln:
+                        continue
+                    parts = s_ln.split()
+                    code = parts[1] if len(parts) >= 2 and parts[0] in {"METAR", "SPECI"} else (parts[0] if parts else "")
+                    if code in lines_by_code:
+                        lines_by_code[code].append(s_ln)
+        except Exception:
+            pass
+
     out: dict[str, dict[str, Any]] = {}
-    for code in station_codes:
-        tz_name = tz_map.get(code, "UTC")
+    for s in metar_specs:
+        code = s["station_code"]
+        tz_name = str(s.get("tz_name") or "UTC")
         today_local = now.astimezone(ZoneInfo(tz_name)).date().isoformat()
-        out[code] = fetch_live_intraday_observed_max(
+        out[code] = extract_intraday_observed_max_from_raw_metar(
             code,
+            lines_by_code.get(code, []),
+            target_local_date=today_local,
+            now_utc=now,
+        )
+    for s in non_metar_specs:
+        code = s["station_code"]
+        tz_name = str(s.get("tz_name") or "UTC")
+        today_local = now.astimezone(ZoneInfo(tz_name)).date().isoformat()
+        out[code] = extract_intraday_observed_max_from_raw_metar(
+            code,
+            [],
             target_local_date=today_local,
             now_utc=now,
         )
@@ -298,6 +402,7 @@ def run_p1_pipeline_cycle(
     *,
     now_utc: datetime | None = None,
     allow_live_klga_fetch: bool = False,
+    allow_live_multisite_fetch: bool = False,
     allow_live_intraday_obs: bool = False,
     intraday_obs_by_station: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -306,17 +411,29 @@ def run_p1_pipeline_cycle(
     comp_dir = platform_root / "weather-comparison-engine" / "data" / "outputs"
     comp_dir.mkdir(parents=True, exist_ok=True)
 
-    zspd_snapshot = _read_json(rules_dir / "zspd_taf_bias_snapshot.json") or {}
-    klga_cache = rules_dir / "klga_taf_bias_snapshot.json"
-    if allow_live_klga_fetch:
-        klga_snapshot = fetch_klga_explicit_snapshot(klga_cache, now_utc=now) or {}
-    else:
-        klga_snapshot = _read_json(klga_cache) or {}
+    verified_specs = _load_verified_station_specs()
+    live_fetch_any = allow_live_multisite_fetch or allow_live_klga_fetch
+
+    snapshots_by_code: dict[str, dict[str, Any]] = {}
+    active_specs: list[dict[str, Any]] = []
+
+    for spec in verified_specs:
+        code = spec["station_code"]
+        cache_path = rules_dir / f"{code.lower()}_taf_bias_snapshot.json"
+        snap: dict[str, Any] | None = None
+        if code == "ZSPD":
+            snap = _read_json(cache_path)
+        elif allow_live_multisite_fetch or (allow_live_klga_fetch and code == "KLGA"):
+            snap = fetch_station_explicit_snapshot(spec, cache_path, now_utc=now)
+        else:
+            snap = _read_json(cache_path)
+        if isinstance(snap, dict) and snap.get("forward_outlook"):
+            snapshots_by_code[code] = snap
+            active_specs.append(spec)
 
     obs_map = dict(intraday_obs_by_station or {})
-    if allow_live_intraday_obs and not obs_map:
-        live_codes = ["ZSPD"] + (["KLGA"] if klga_snapshot else [])
-        obs_map = _fetch_live_intraday_obs_map(live_codes, now=now)
+    if allow_live_intraday_obs and not obs_map and active_specs:
+        obs_map = _fetch_live_intraday_obs_map(active_specs, now=now)
 
     training_path = comp_dir / "training_samples.jsonl"
     training_events: list[dict[str, Any]] = []
@@ -325,24 +442,20 @@ def run_p1_pipeline_cycle(
             if line.strip():
                 training_events.append(json.loads(line))
 
-    # 1. Run P0.1 station_bucket_engine on ZSPD (1C) + KLGA (2F) + Step-1 intraday hard lower-bound truncation
     station_evaluations: list[dict[str, Any]] = []
-    station_evaluations.extend(
-        _evaluate_station_snapshot(
-            zspd_snapshot,
-            default_station_code="ZSPD",
-            bucket_mode="celsius_1c",
-            now=now,
-            intraday_obs_by_station=obs_map,
-        )
-    )
-    if klga_snapshot:
+    for spec in active_specs:
+        code = spec["station_code"]
+        bucket_mode = str(spec.get("bucket_mode") or ("fahrenheit_2f" if spec.get("unit") == "fahrenheit" else "celsius_1c"))
+        bucket_mapping = str(spec.get("bucket_mapping") or "half_int_round")
+        tz_name = str(spec.get("tz_name") or "UTC")
         station_evaluations.extend(
             _evaluate_station_snapshot(
-                klga_snapshot,
-                default_station_code="KLGA",
-                bucket_mode="fahrenheit_2f",
+                snapshots_by_code[code],
+                default_station_code=code,
+                bucket_mode=bucket_mode,
+                tz_name=tz_name,
                 now=now,
+                bucket_mapping=bucket_mapping,
                 intraday_obs_by_station=obs_map,
             )
         )
@@ -350,7 +463,6 @@ def run_p1_pipeline_cycle(
     stations_evaluated = list(dict.fromkeys(ev["station_code"] for ev in station_evaluations))
     primary_regime = station_evaluations[0]["regime_flag"] if station_evaluations else "NO_EXPLICIT_FORECAST"
 
-    # 2. Run P2 calibration graduation gate + circuit breaker per family
     family_gates = {
         fam: evaluate_family_graduation_and_breaker(training_events, market_family=fam)
         for fam in ("station_temperature", "global_temperature_index", "sea_ice_extent")
@@ -358,10 +470,11 @@ def run_p1_pipeline_cycle(
     station_cal_mode = family_gates["station_temperature"]["deployment_mode"]
 
     status_payload = {
-        "schema_version": "p1_pipeline_status.v3",
+        "schema_version": "p1_pipeline_status.v4",
         "generated_at": now.isoformat(),
         "best_match_used": False,
         "stations_evaluated": stations_evaluated,
+        "stations_count": len(stations_evaluated),
         "regime_flag": primary_regime,
         "calibration_mode": station_cal_mode,
         "live_execution_authorized": False,
@@ -370,7 +483,6 @@ def run_p1_pipeline_cycle(
         "family_graduation_gates": family_gates,
     }
 
-    # 3. Persist transactionally into SQLite WAL and export atomic read-only JSON snapshot
     wal = WalStateStore(comp_dir / "aars_core_state.sqlite")
     wal.put_state("p1_pipeline_status", status_payload, record_history=True, updated_at_utc=now.isoformat())
     for key in ("source_policy_status", "monitoring_status", "gate_stack_api", "actual_vs_forecast_eval"):
@@ -385,25 +497,23 @@ def run_p1_pipeline_cycle(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run integrated P0/P1/P2 main pipeline cycle (ZSPD + KLGA + Step-1 truncation).")
+    parser = argparse.ArgumentParser(description="Run integrated P0/P1/P2 main pipeline cycle (all VERIFIED_ORACLE stations).")
     parser.add_argument("--platform-root", type=Path, default=DEFAULT_PLATFORM_ROOT)
-    parser.add_argument("--no-live-klga", action="store_true", help="Disable live KLGA NWP/TAF fetch")
+    parser.add_argument("--no-live-multisite", action="store_true", help="Disable live Open-Meteo/TAF fetch for non-ZSPD stations")
     parser.add_argument("--no-live-intraday-obs", action="store_true", help="Disable live intraday METAR truncation fetch")
     args = parser.parse_args()
     res = run_p1_pipeline_cycle(
         args.platform_root,
-        allow_live_klga_fetch=not args.no_live_klga,
+        allow_live_multisite_fetch=not args.no_live_multisite,
         allow_live_intraday_obs=not args.no_live_intraday_obs,
     )
-    trunc_summary = [
-        f"{e['station_code']}({e['target_date']}):obs={e.get('observed_max_so_far')},trunc={e.get('truncation_applied')}"
-        for e in res["station_evaluations"]
-    ]
+    trunc_count = sum(1 for e in res["station_evaluations"] if e.get("truncation_applied"))
     print(
-        f"[p1-pipeline] stations={res['stations_evaluated']} best_match_used={res['best_match_used']} "
-        f"regime_flag={res['regime_flag']} calibration_mode={res['calibration_mode']} "
-        f"wal={res['wal_journal_mode']} evals={len(res['station_evaluations'])} "
-        f"live_exec={res['live_execution_authorized']} trunc={trunc_summary}"
+        f"[p1-pipeline] stations({res['stations_count']})={res['stations_evaluated']} "
+        f"best_match_used={res['best_match_used']} regime_flag={res['regime_flag']} "
+        f"calibration_mode={res['calibration_mode']} wal={res['wal_journal_mode']} "
+        f"evals={len(res['station_evaluations'])} truncated={trunc_count} "
+        f"live_exec={res['live_execution_authorized']}"
     )
 
 
