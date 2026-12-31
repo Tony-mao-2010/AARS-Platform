@@ -157,3 +157,22 @@ def test_rounding_mode_enum_and_klga_verified_fahrenheit_conversion() -> None:
     )
     assert rec["label_status"] == "VERIFIED_LABEL"
     assert rec["eligible_for_training"] is True
+
+
+def test_wave1_10_verified_stations_have_complete_oracle_metadata() -> None:
+    expected = ("ZSPD", "KLGA", "HKO", "ZBAA", "RJTT", "RKSI", "WSSS", "EGLC", "KORD", "KMIA")
+    for code in expected:
+        spec = load_oracle_spec(code)
+        assert spec["verification_status"] == "VERIFIED_ORACLE"
+        assert spec["eligible_for_training"] is True
+        assert spec.get("city_slug")
+        assert spec.get("tz_name")
+        assert spec.get("lat") is not None and spec.get("lon") is not None
+        assert spec.get("unit") in {"celsius", "fahrenheit"}
+        if code == "HKO":
+            assert spec.get("forbid_metar_fallback") is True
+            assert spec.get("bucket_mapping") == "floor_0.1c_bucket"
+        else:
+            assert spec.get("rounding_mode") == "half_towards_pos_inf"
+            assert spec.get("exclude_speci") is True
+

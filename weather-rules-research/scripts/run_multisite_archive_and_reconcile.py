@@ -193,7 +193,7 @@ def run_multisite_archive_and_reconcile(
             today_local = now_utc.astimezone(ZoneInfo(tz_name)).date()
             archived_days: list[dict[str, Any]] = []
             reconciled_days: list[dict[str, Any]] = []
-            city_slug = STATION_CITY_SLUGS.get(code)
+            city_slug = spec.get("city_slug") or STATION_CITY_SLUGS.get(code)
 
             for offset in range(1, days_back + 1):
                 target_d = today_local - timedelta(days=offset)
