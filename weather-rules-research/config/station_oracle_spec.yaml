@@ -433,6 +433,8 @@ stations:
     lat: 33.6407
     lon: -84.4277
     verification_status: "VERIFIED_ORACLE"
+    oracle_audit_status: "ORACLE_AUDIT_PENDING"
+    oracle_audit_note: "6/7 complete days aligned on 2026-12-24..2026-12-30 (2026-12-24 quarantined: physical=45 vs gamma=64); excluded from graduation N_event until 7-14d 100% aligned"
     contract_verified_date: "2026-12-31"
     contract_evidence:
       event_id: "1629740"

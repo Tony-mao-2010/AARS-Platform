@@ -236,9 +236,13 @@ def test_service_build_for_market_from_accepted_memory(tmp_path) -> None:
     assert run.run_status == EmosShadowRunStatus.READY
     assert run.sample_count == 2
     assert run.base_probability == 0.60
-    assert round(float(run.location_adjustment or 0.0), 6) == 0.004
-    assert round(float(run.scale_adjustment or 0.0), 6) == 0.00048
-    assert round(float(run.emos_probability or 0.0), 6) == 0.60448
+    # avg_probability_error = ((1.0 - 0.60) + (0.0 - 0.20)) / 2 = 0.10
+    # avg_absolute_error = (0.40 + 0.20) / 2 = 0.30
+    # location_weight = min(1.0, 2 / 25.0) = 0.08 -> location_adjustment = 0.10 * 0.4 * 0.08 = 0.0032
+    # scale_weight = min(0.5, 0.30) = 0.30 -> scale_adjustment = 0.10 * 0.1 * 0.30 * 1.0 = 0.003
+    assert round(float(run.location_adjustment or 0.0), 6) == 0.0032
+    assert round(float(run.scale_adjustment or 0.0), 6) == 0.003
+    assert round(float(run.emos_probability or 0.0), 6) == 0.6062
     assert diagnostic.sample_count == 2
     assert any("shadow-only" in warning for warning in run.warnings)
 

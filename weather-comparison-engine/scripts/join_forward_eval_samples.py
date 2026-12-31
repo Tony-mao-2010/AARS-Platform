@@ -5,20 +5,23 @@ Joins strictly pre-settlement forecast + Polymarket Gamma bucket price snapshots
 `multisite_reconciliation_report.json`, and idempotently appends 1 unbiased independent
 event per (station_code, target_date) into `training_samples.jsonl`.
 
-Safety & statistical guarantees:
+Safety & statistical guarantees (TASK-20270101-001 hardened):
 1. Zero look-ahead leakage: rejects any ledger snapshot captured at or after
    `target_date + 1 day 00:00` in the station's local timezone.
-2. Verified-oracle only: skips any day whose `label_status != "VERIFIED_LABEL"` or
-   `eligible_for_training is not True`.
-3. Unbiased ex-ante binary contract: selects the pre-settlement market-favorite bucket
-   (`argmax market_prices`) so `y in {0, 1}` is never cherry-picked post-hoc, keeping
-   Brier / BSS / LogLoss / ECE proper scoring rules for `calibration_graduation_gate.py`.
-4. 100% idempotent: re-running never appends duplicate `(station_code, target_date)` rows.
+2. Verified-oracle & audit-passed only: skips any day whose `label_status != "VERIFIED_LABEL"`,
+   `eligible_for_training is not True`, or station tagged `oracle_audit_status == "ORACLE_AUDIT_PENDING"`.
+3. Dual primary metrics: computes both ex-ante market-favorite binary contract (`argmax market_prices`)
+   AND full-bucket multiclass Brier Score + multiclass LogLoss for `calibration_graduation_gate.py`.
+4. Dual-timepoint forward slicing: matches and records both `12:00` (`08:00-13:30` local) and
+   `15:00` (`13:30-17:00` local) pre-settlement snapshots (including Baseline-1 vs Candidate-2 Shadow
+   comparison) while emitting strictly 1 primary row per `(station_code, target_date)` to `N_event`.
+5. 100% idempotent: re-running never appends duplicate `(station_code, target_date)` rows.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -36,6 +39,10 @@ from weather_comparison_engine.validation.calibration_graduation_gate import (
 
 DEFAULT_PLATFORM_ROOT = Path("/home/antigravity/bujjikojinki-Tony/AARS-Platform")
 DEFAULT_ORACLE_SPEC_PATH = Path(__file__).resolve().parents[2] / "weather-rules-research" / "config" / "station_oracle_spec.yaml"
+
+
+def _clip_p(p: float, eps: float = 1e-6) -> float:
+    return min(1.0 - eps, max(eps, float(p)))
 
 
 def _normalize_bucket_label(label: str) -> str:
@@ -93,7 +100,6 @@ def _model_prob_for_gamma_label(
         if _normalize_bucket_label(str(b.get("label") or "")) == target_norm:
             return round(float(b.get("probability", 0.0)), 6)
 
-    # Interval-based fallback (handles center-shifted tails or format differences)
     try:
         spec = parse_polymarket_bucket_spec(gamma_label, bucket_mapping=bucket_mapping)
     except Exception:
@@ -112,7 +118,6 @@ def _model_prob_for_gamma_label(
         b_hi = b.get(hi_key)
         if b_lo == t_lo and b_hi == t_hi:
             return round(float(b.get("probability", 0.0)), 6)
-        # If target is an open-ended tail (e.g. <=8C), sum all model buckets fully inside it
         if t_lo is None and t_hi is not None and b_hi is not None and float(b_hi) <= float(t_hi) + 1e-6:
             matched_prob += float(b.get("probability", 0.0))
             found_any = True
@@ -121,22 +126,66 @@ def _model_prob_for_gamma_label(
             found_any = True
     if found_any:
         return round(min(1.0, max(0.0, matched_prob)), 6)
-    # If bucket is completely outside model's narrow grid, tail probability is ~0.0
     return 0.0
 
 
-def _select_best_pre_settlement_snapshot(
+def _score_snapshot_multiclass(
+    buckets: list[dict[str, Any]],
+    market_prices: dict[str, float],
+    winning_label: str,
+    *,
+    unit: str,
+    bucket_mapping: str,
+) -> dict[str, float]:
+    """Compute full-bucket multiclass Brier score and multiclass LogLoss (winning bucket -log p_win)."""
+    win_norm = _normalize_bucket_label(winning_label)
+    mc_brier_mkt = 0.0
+    mc_brier_mod = 0.0
+    p_win_mkt = 0.0
+    p_win_mod = 0.0
+    for lbl, mp in market_prices.items():
+        is_win = _normalize_bucket_label(lbl) == win_norm
+        yk = 1.0 if is_win else 0.0
+        mod_p = _model_prob_for_gamma_label(
+            buckets,
+            lbl,
+            unit=unit,
+            bucket_mapping=bucket_mapping,
+        )
+        mod_val = mod_p if mod_p is not None else 0.0
+        mc_brier_mkt += (mp - yk) ** 2
+        mc_brier_mod += (mod_val - yk) ** 2
+        if is_win:
+            p_win_mkt = mp
+            p_win_mod = mod_val
+
+    # If winning_label wasn't in market_prices keys, still evaluate model prob for winning_label
+    if p_win_mod == 0.0:
+        fallback_mod = _model_prob_for_gamma_label(
+            buckets,
+            winning_label,
+            unit=unit,
+            bucket_mapping=bucket_mapping,
+        )
+        if fallback_mod is not None:
+            p_win_mod = fallback_mod
+
+    return {
+        "multiclass_brier_model": round(mc_brier_mod, 6),
+        "multiclass_brier_market": round(mc_brier_mkt, 6),
+        "multiclass_log_loss_model": round(-math.log(_clip_p(p_win_mod)), 6),
+        "multiclass_log_loss_market": round(-math.log(_clip_p(p_win_mkt)), 6),
+    }
+
+
+def _filter_pre_settlement_valid(
     candidates: list[dict[str, Any]],
     *,
     target_date: str,
     tz_name: str,
-) -> tuple[dict[str, Any] | None, int]:
-    """Return (best_pre_settlement_snapshot, leakage_blocked_count)."""
+) -> tuple[list[tuple[datetime, dict[str, Any]]], int]:
+    """Filter strictly pre-settlement snapshots and count blocked post-settlement leaks."""
     cutoff_utc = _settlement_cutoff_utc(target_date, tz_name)
-    tz = ZoneInfo(tz_name)
-    y, m, d = map(int, target_date.split("-"))
-    ideal_noon_utc = datetime(y, m, d, 12, 0, tzinfo=tz).astimezone(timezone.utc)
-
     valid: list[tuple[datetime, dict[str, Any]]] = []
     leakage_blocked = 0
     for rec in candidates:
@@ -151,23 +200,107 @@ def _select_best_pre_settlement_snapshot(
         if not isinstance(rec.get("buckets"), list) or not rec["buckets"]:
             continue
         valid.append((cap_dt, rec))
+    return valid, leakage_blocked
 
-    if not valid:
-        return None, leakage_blocked
 
-    # Prefer intraday [08:00, 16:00] local on target_date closest to 12:00 local
-    prime: list[tuple[float, dict[str, Any]]] = []
+def _select_dual_timepoint_slices(
+    valid: list[tuple[datetime, dict[str, Any]]],
+    *,
+    target_date: str,
+    tz_name: str,
+) -> dict[str, dict[str, Any] | None]:
+    """Select closest pre-settlement snapshots for 12:00 (08:00-13:30) and 15:00 (13:30-17:00) local."""
+    tz = ZoneInfo(tz_name)
+    y, m, d = map(int, target_date.split("-"))
+    target_12 = datetime(y, m, d, 12, 0, tzinfo=tz).astimezone(timezone.utc)
+    target_15 = datetime(y, m, d, 15, 0, tzinfo=tz).astimezone(timezone.utc)
+
+    cands_12: list[tuple[float, dict[str, Any]]] = []
+    cands_15: list[tuple[float, dict[str, Any]]] = []
     for cap_dt, rec in valid:
         loc = cap_dt.astimezone(tz)
-        if loc.date().isoformat() == target_date and 8 <= loc.hour <= 16:
-            prime.append((abs((cap_dt - ideal_noon_utc).total_seconds()), rec))
-    if prime:
-        prime.sort(key=lambda x: x[0])
-        return prime[0][1], leakage_blocked
+        if loc.date().isoformat() != target_date:
+            continue
+        minutes_of_day = loc.hour * 60 + loc.minute
+        if 8 * 60 <= minutes_of_day < 13 * 60 + 30:
+            cands_12.append((abs((cap_dt - target_12).total_seconds()), rec))
+        elif 13 * 60 + 30 <= minutes_of_day <= 17 * 60:
+            cands_15.append((abs((cap_dt - target_15).total_seconds()), rec))
 
-    # Otherwise pick the latest strictly pre-settlement snapshot
+    cands_12.sort(key=lambda x: x[0])
+    cands_15.sort(key=lambda x: x[0])
+    return {
+        "slice_12h": cands_12[0][1] if cands_12 else None,
+        "slice_15h": cands_15[0][1] if cands_15 else None,
+    }
+
+
+def _select_best_pre_settlement_snapshot(
+    candidates: list[dict[str, Any]],
+    *,
+    target_date: str,
+    tz_name: str,
+) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any] | None], int]:
+    """Return (primary_snapshot, dual_slices, leakage_blocked_count)."""
+    valid, leakage_blocked = _filter_pre_settlement_valid(
+        candidates,
+        target_date=target_date,
+        tz_name=tz_name,
+    )
+    if not valid:
+        return None, {"slice_12h": None, "slice_15h": None}, leakage_blocked
+
+    dual_slices = _select_dual_timepoint_slices(valid, target_date=target_date, tz_name=tz_name)
+    # Primary event snapshot: prefer 12:00 slice, then 15:00 slice, else latest pre-settlement
+    if dual_slices["slice_12h"] is not None:
+        return dual_slices["slice_12h"], dual_slices, leakage_blocked
+    if dual_slices["slice_15h"] is not None:
+        return dual_slices["slice_15h"], dual_slices, leakage_blocked
+
     valid.sort(key=lambda x: x[0], reverse=True)
-    return valid[0][1], leakage_blocked
+    return valid[0][1], dual_slices, leakage_blocked
+
+
+def _summarize_slice(
+    snap: dict[str, Any] | None,
+    winning_label: str,
+    *,
+    unit: str,
+    bucket_mapping: str,
+) -> dict[str, Any] | None:
+    if snap is None:
+        return None
+    market_prices = {
+        str(k): float(v)
+        for k, v in (snap.get("market_prices") or {}).items()
+        if v is not None and 0.0 <= float(v) <= 1.0
+    }
+    if not market_prices:
+        return None
+    b1_scores = _score_snapshot_multiclass(
+        snap.get("buckets") or [],
+        market_prices,
+        winning_label,
+        unit=unit,
+        bucket_mapping=bucket_mapping,
+    )
+    out: dict[str, Any] = {
+        "captured_at_utc": str(snap.get("captured_at_utc")),
+        "truncation_applied": bool(snap.get("truncation_applied", False)),
+        "step2_gate_applied": bool(snap.get("step2_gate_applied", False)),
+        "step2_fallback_reason": snap.get("step2_fallback_reason"),
+        "baseline_1": b1_scores,
+    }
+    c2_buckets = snap.get("candidate_2_shadow_probs")
+    if isinstance(c2_buckets, list) and c2_buckets:
+        out["candidate_2_shadow"] = _score_snapshot_multiclass(
+            c2_buckets,
+            market_prices,
+            winning_label,
+            unit=unit,
+            bucket_mapping=bucket_mapping,
+        )
+    return out
 
 
 def join_forward_eval_samples(
@@ -186,7 +319,6 @@ def join_forward_eval_samples(
 
     specs_by_code = _load_specs_by_code(oracle_spec_path)
 
-    # 1. Load pre-settlement forecast ledger grouped by (station_code, target_date)
     ledger_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
     if ledger_path.exists():
         for line in ledger_path.read_text(encoding="utf-8").splitlines():
@@ -201,7 +333,6 @@ def join_forward_eval_samples(
             if code and td:
                 ledger_by_key.setdefault((code, td), []).append(rec)
 
-    # 2. Load existing training_samples.jsonl for strict idempotency
     existing_rows: list[dict[str, Any]] = []
     existing_station_dates: set[tuple[str, str]] = set()
     if training_path.exists():
@@ -218,12 +349,12 @@ def join_forward_eval_samples(
             if sc and td:
                 existing_station_dates.add((sc, td))
 
-    # 3. Load multisite_reconciliation_report.json
     reconcile_data = json.loads(reconcile_path.read_text(encoding="utf-8")) if reconcile_path.exists() else {}
     stations_map = reconcile_data.get("stations") or {}
 
     verified_labels_seen = 0
     skipped_unverified = 0
+    skipped_oracle_audit_pending = 0
     already_joined = 0
     skipped_no_ledger = 0
     leakage_blocked_total = 0
@@ -232,6 +363,10 @@ def join_forward_eval_samples(
     for code, stn_block in stations_map.items():
         code_u = str(code).upper()
         spec = specs_by_code.get(code_u) or {}
+        if str(spec.get("oracle_audit_status") or "").upper() == "ORACLE_AUDIT_PENDING":
+            skipped_oracle_audit_pending += len(stn_block.get("reconciled_days") or [])
+            continue
+
         tz_name = str(stn_block.get("tz_name") or spec.get("tz_name") or "UTC")
         unit = str(stn_block.get("unit") or spec.get("unit") or "celsius")
         bucket_mapping = str(spec.get("bucket_mapping") or "half_int_round")
@@ -251,7 +386,7 @@ def join_forward_eval_samples(
                 continue
 
             candidates = ledger_by_key.get((code_u, td)) or []
-            snap, blocked = _select_best_pre_settlement_snapshot(
+            snap, dual_slices, blocked = _select_best_pre_settlement_snapshot(
                 candidates,
                 target_date=td,
                 tz_name=tz_name,
@@ -270,7 +405,6 @@ def join_forward_eval_samples(
                 skipped_no_ledger += 1
                 continue
 
-            # Ex-ante market-favorite binary contract (zero post-hoc selection bias)
             fav_label = sorted(market_prices.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
             p_market = round(float(market_prices[fav_label]), 6)
             p_model = _model_prob_for_gamma_label(
@@ -294,24 +428,32 @@ def join_forward_eval_samples(
             cutoff_utc = _settlement_cutoff_utc(td, tz_name)
             hours_to_expiry = round((cutoff_utc - cap_dt).total_seconds() / 3600.0, 2) if cap_dt else None
 
-            # Diagnostic multiclass Brier over all Polymarket buckets
-            mc_brier_mkt = 0.0
-            mc_brier_mod = 0.0
-            win_norm = _normalize_bucket_label(winning_label)
-            for lbl, mp in market_prices.items():
-                yk = 1.0 if _normalize_bucket_label(lbl) == win_norm else 0.0
-                mod_p = _model_prob_for_gamma_label(
-                    snap.get("buckets") or [],
-                    lbl,
+            mc_scores = _score_snapshot_multiclass(
+                snap.get("buckets") or [],
+                market_prices,
+                winning_label,
+                unit=unit,
+                bucket_mapping=bucket_mapping,
+            )
+
+            dual_summary = {
+                "slice_12h": _summarize_slice(
+                    dual_slices.get("slice_12h"),
+                    winning_label,
                     unit=unit,
                     bucket_mapping=bucket_mapping,
-                )
-                mc_brier_mkt += (mp - yk) ** 2
-                mc_brier_mod += ((mod_p if mod_p is not None else 0.0) - yk) ** 2
+                ),
+                "slice_15h": _summarize_slice(
+                    dual_slices.get("slice_15h"),
+                    winning_label,
+                    unit=unit,
+                    bucket_mapping=bucket_mapping,
+                ),
+            }
 
             event_id = str(day.get("event_id") or snap.get("event_id") or f"{code_u}:{td}")
             sample = {
-                "schema_version": "forward_eval_training_sample.v1",
+                "schema_version": "forward_eval_training_sample.v2",
                 "market_family": "station_temperature",
                 "event_id": event_id,
                 "station_code": code_u,
@@ -327,8 +469,11 @@ def join_forward_eval_samples(
                 "winning_bucket_label": winning_label,
                 "truncation_applied": bool(snap.get("truncation_applied", False)),
                 "observed_max_so_far": snap.get("observed_max_so_far"),
-                "multiclass_brier_model": round(mc_brier_mod, 6),
-                "multiclass_brier_market": round(mc_brier_mkt, 6),
+                "multiclass_brier_model": mc_scores["multiclass_brier_model"],
+                "multiclass_brier_market": mc_scores["multiclass_brier_market"],
+                "multiclass_log_loss_model": mc_scores["multiclass_log_loss_model"],
+                "multiclass_log_loss_market": mc_scores["multiclass_log_loss_market"],
+                "dual_timepoint_slices": dual_summary,
                 "joined_at_utc": now.isoformat(),
             }
             new_samples.append(sample)
@@ -344,18 +489,24 @@ def join_forward_eval_samples(
     gate = evaluate_family_graduation_and_breaker(all_rows, market_family="station_temperature")
 
     summary = {
-        "schema_version": "forward_eval_join_status.v1",
+        "schema_version": "forward_eval_join_status.v2",
         "generated_at": now.isoformat(),
         "verified_labels_seen": verified_labels_seen,
         "skipped_unverified": skipped_unverified,
+        "skipped_oracle_audit_pending": skipped_oracle_audit_pending,
         "already_joined": already_joined,
         "joined_new": len(new_samples),
         "skipped_no_pre_settlement_ledger": skipped_no_ledger,
         "post_settlement_leakage_blocked": leakage_blocked_total,
         "total_independent_events": gate["independent_event_count"],
         "min_required_events": gate["min_required_events"],
+        "calendar_days_count": gate["calendar_days_count"],
+        "min_required_calendar_days": gate["min_required_calendar_days"],
+        "recommended_calendar_days": gate["recommended_calendar_days"],
+        "calendar_days_progress_to_21d": gate["calendar_days_progress_to_21d"],
         "deployment_mode": gate["deployment_mode"],
         "overall_metrics": gate["overall_metrics"],
+        "multiclass_metrics": gate["multiclass_metrics"],
     }
     comp_dir.mkdir(parents=True, exist_ok=True)
     tmp = status_path.with_suffix(".json.tmp")
@@ -371,9 +522,11 @@ def main() -> None:
     res = join_forward_eval_samples(args.platform_root)
     print(
         f"[forward-join] verified_seen={res['verified_labels_seen']} joined_new={res['joined_new']} "
-        f"already={res['already_joined']} no_ledger={res['skipped_no_pre_settlement_ledger']} "
-        f"leakage_blocked={res['post_settlement_leakage_blocked']} "
-        f"N_event={res['total_independent_events']}/{res['min_required_events']} mode={res['deployment_mode']}"
+        f"already={res['already_joined']} audit_pending_skip={res['skipped_oracle_audit_pending']} "
+        f"no_ledger={res['skipped_no_pre_settlement_ledger']} leakage_blocked={res['post_settlement_leakage_blocked']} "
+        f"N_event={res['total_independent_events']}/{res['min_required_events']} "
+        f"cal_days={res['calendar_days_count']}/{res['min_required_calendar_days']}(rec:{res['recommended_calendar_days']}) "
+        f"mode={res['deployment_mode']}"
     )
 
 

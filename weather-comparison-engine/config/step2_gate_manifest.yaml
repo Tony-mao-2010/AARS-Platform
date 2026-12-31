@@ -1,0 +1,174 @@
+schema_version: step2_gate_manifest.v1
+generated_at: "2026-12-31"
+deployment_policy: "SHADOW_ONLY"
+live_execution_authorized: false
+admission_rule:
+  min_oos_months: 12
+  validation_protocol: "purged_walk_forward_90d_train_30d_step_1d_purge"
+  crps_delta_pct_max: -2.0
+  brier_delta_pct_max: -2.0
+  unbacktested_station_default_enabled: false
+
+tail_guard:
+  epsilon_upper: 0.002
+  apply_before_local_hour: 23
+  min_sigma_rem_c: 0.25
+
+hour_buckets:
+  "09:00": [8, 10]
+  "12:00": [11, 13]
+  "15:00": [14, 16]
+  "18:00": [17, 22]
+
+stations:
+  ZSPD:
+    climate: "East Asian Monsoon Coastal (Shanghai)"
+    oos_valid_days: 362
+    hours:
+      "09:00":
+        enabled: true
+        oos_crps_delta_pct: -7.76
+        oos_brier_delta_pct: -5.85
+        params: { alpha: 0.1, c0: 0.85, c1: 0.0, c2: 0.0 }
+      "12:00":
+        enabled: true
+        oos_crps_delta_pct: -4.96
+        oos_brier_delta_pct: -2.42
+        params: { alpha: 0.35, c0: 0.85, c1: 0.5, c2: 0.0 }
+      "15:00":
+        enabled: true
+        oos_crps_delta_pct: -85.66
+        oos_brier_delta_pct: -80.65
+        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.5 }
+      "18:00":
+        enabled: true
+        oos_crps_delta_pct: -99.14
+        oos_brier_delta_pct: -98.93
+        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.0 }
+
+  KLGA:
+    climate: "North American Temperate Continental (New York)"
+    oos_valid_days: 363
+    hours:
+      "09:00":
+        enabled: true
+        oos_crps_delta_pct: -14.91
+        oos_brier_delta_pct: -10.16
+        params: { alpha: 0.35, c0: 0.09, c1: 0.5, c2: 0.5 }
+      "12:00":
+        enabled: true
+        oos_crps_delta_pct: -18.28
+        oos_brier_delta_pct: -9.98
+        params: { alpha: 0.5, c0: 0.09, c1: 0.5, c2: 0.5 }
+      "15:00":
+        enabled: true
+        oos_crps_delta_pct: -77.65
+        oos_brier_delta_pct: -67.54
+        params: { alpha: 0.5, c0: 0.5, c1: 0.0, c2: 0.0 }
+      "18:00":
+        enabled: true
+        oos_crps_delta_pct: -96.69
+        oos_brier_delta_pct: -95.69
+        params: { alpha: 0.1, c0: 0.5, c1: 0.0, c2: 0.0 }
+
+  WSSS:
+    climate: "Equatorial Maritime (Singapore)"
+    oos_valid_days: 362
+    hours:
+      "09:00":
+        enabled: true
+        oos_crps_delta_pct: -19.10
+        oos_brier_delta_pct: -9.02
+        params: { alpha: 0.1, c0: 0.5, c1: 0.5, c2: 0.5 }
+      "12:00":
+        enabled: false
+        reason: "oos_gate_failed_crps_+5.31pct_brier_+4.73pct_equatorial_convection"
+        oos_crps_delta_pct: 5.31
+        oos_brier_delta_pct: 4.73
+        params: { alpha: 0.2, c0: 0.5, c1: 0.5, c2: 1.5 }
+      "15:00":
+        enabled: true
+        oos_crps_delta_pct: -68.56
+        oos_brier_delta_pct: -60.33
+        params: { alpha: 0.5, c0: 0.25, c1: 0.0, c2: 0.5 }
+      "18:00":
+        enabled: true
+        oos_crps_delta_pct: -99.99
+        oos_brier_delta_pct: -99.99
+        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.0 }
+
+  EGLC:
+    climate: "European Temperate Maritime (London)"
+    oos_valid_days: 363
+    hours:
+      "09:00":
+        enabled: true
+        oos_crps_delta_pct: -11.45
+        oos_brier_delta_pct: -6.41
+        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.5 }
+      "12:00":
+        enabled: true
+        oos_crps_delta_pct: -14.07
+        oos_brier_delta_pct: -6.09
+        params: { alpha: 0.35, c0: 0.09, c1: 0.5, c2: 0.5 }
+      "15:00":
+        enabled: true
+        oos_crps_delta_pct: -69.52
+        oos_brier_delta_pct: -53.91
+        params: { alpha: 0.35, c0: 0.25, c1: 0.0, c2: 0.5 }
+      "18:00":
+        enabled: true
+        oos_crps_delta_pct: -95.82
+        oos_brier_delta_pct: -93.21
+        params: { alpha: 0.1, c0: 0.09, c1: 0.0, c2: 0.5 }
+
+  KDEN:
+    climate: "High-Altitude Semi-Arid Plains (Denver)"
+    oos_valid_days: 362
+    hours:
+      "09:00":
+        enabled: true
+        oos_crps_delta_pct: -16.73
+        oos_brier_delta_pct: -15.28
+        params: { alpha: 0.5, c0: 0.09, c1: 1.0, c2: 0.0 }
+      "12:00":
+        enabled: true
+        oos_crps_delta_pct: -16.73
+        oos_brier_delta_pct: -12.39
+        params: { alpha: 0.5, c0: 0.09, c1: 1.0, c2: 0.0 }
+      "15:00":
+        enabled: true
+        oos_crps_delta_pct: -76.34
+        oos_brier_delta_pct: -66.33
+        params: { alpha: 0.5, c0: 0.09, c1: 0.5, c2: 0.5 }
+      "18:00":
+        enabled: true
+        oos_crps_delta_pct: -100.00
+        oos_brier_delta_pct: -100.00
+        params: { alpha: 0.2, c0: 0.09, c1: 0.0, c2: 0.0 }
+
+  SAEZ:
+    climate: "Southern Hemisphere Humid Subtropical (Buenos Aires)"
+    oos_valid_days: 363
+    hours:
+      "09:00":
+        enabled: false
+        reason: "oos_gate_failed_crps_+1.36pct_brier_+0.22pct"
+        oos_crps_delta_pct: 1.36
+        oos_brier_delta_pct: 0.22
+        params: { alpha: 0.2, c0: 0.85, c1: 0.0, c2: 0.5 }
+      "12:00":
+        enabled: true
+        oos_crps_delta_pct: -9.49
+        oos_brier_delta_pct: -7.86
+        params: { alpha: 0.2, c0: 0.5, c1: 0.5, c2: 0.0 }
+      "15:00":
+        enabled: true
+        oos_crps_delta_pct: -49.35
+        oos_brier_delta_pct: -35.61
+        params: { alpha: 0.35, c0: 0.25, c1: 0.0, c2: 1.5 }
+      "18:00":
+        enabled: true
+        oos_crps_delta_pct: -98.63
+        oos_brier_delta_pct: -97.68
+        params: { alpha: 0.1, c0: 0.09, c1: 0.0, c2: 1.5 }

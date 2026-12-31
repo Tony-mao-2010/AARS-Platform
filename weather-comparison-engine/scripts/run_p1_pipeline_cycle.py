@@ -26,6 +26,10 @@ from weather_comparison_engine.probability.station_bucket_engine import (
     evaluate_station_bucket_distribution,
     parse_polymarket_bucket_spec,
 )
+from weather_comparison_engine.probability.step2_shadow_nowcaster import (
+    evaluate_step2_shadow_candidate,
+    load_step2_gate_manifest,
+)
 from weather_comparison_engine.storage.wal_state_store import WalStateStore
 from weather_comparison_engine.validation.calibration_graduation_gate import (
     evaluate_family_graduation_and_breaker,
@@ -237,6 +241,7 @@ def _evaluate_station_snapshot(
     now: datetime,
     bucket_mapping: str = "half_int_round",
     intraday_obs_by_station: dict[str, dict[str, Any]] | None = None,
+    step2_manifest: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     evaluations: list[dict[str, Any]] = []
     init_run = str(snapshot.get("init_run_utc") or now.replace(minute=0, second=0, microsecond=0).isoformat())
@@ -292,8 +297,10 @@ def _evaluate_station_snapshot(
             ev["bucket_width_c"] = 1
         ev["bucket_mapping"] = bucket_mapping
 
-        today_local = now.astimezone(ZoneInfo(tz_name)).date().isoformat()
+        local_now = now.astimezone(ZoneInfo(tz_name))
+        today_local = local_now.date().isoformat()
         obs_info = (intraday_obs_by_station or {}).get(ev["station_code"])
+        locked_val = None
         if ev["target_date"] == today_local and isinstance(obs_info, dict):
             locked_val = obs_info.get("locked_min_settled_value")
             if locked_val is not None:
@@ -321,6 +328,37 @@ def _evaluate_station_snapshot(
             ev["truncated_mass"] = 0.0
             ev["truncation_applied"] = False
             ev["truncation_status"] = "FUTURE_DATE_NOT_TRUNCATED" if ev["target_date"] != today_local else "NOT_APPLIED"
+
+        # Strict Shadow-Only Parallel Logging: NEVER alters ev["buckets"] (Baseline-1 default output)
+        ev["baseline_1_probs"] = [dict(b) for b in ev["buckets"]]
+        if ev["target_date"] == today_local:
+            spread_c = (
+                abs(models[0].forecast_max_c - models[1].forecast_max_c) / 2.0
+                if len(models) >= 2
+                else 0.0
+            )
+            step2_res = evaluate_step2_shadow_candidate(
+                station_code=ev["station_code"],
+                local_hour=local_now.hour,
+                baseline_1_buckets=ev["baseline_1_probs"],
+                unit=ev["bucket_unit"],
+                bucket_mapping=bucket_mapping,
+                locked_min_settled_value=locked_val,
+                nwp_daily_max_c=mean_c,
+                model_spread_c=spread_c,
+                manifest=step2_manifest,
+            )
+            ev["candidate_2_shadow_probs"] = step2_res["candidate_2_shadow_probs"]
+            ev["step2_gate_applied"] = step2_res["step2_gate_applied"]
+            ev["step2_hour_bucket"] = step2_res["step2_hour_bucket"]
+            ev["step2_fallback_reason"] = step2_res["step2_fallback_reason"]
+            ev["upper_tail_floor_applied"] = step2_res["upper_tail_floor_applied"]
+        else:
+            ev["candidate_2_shadow_probs"] = [dict(b) for b in ev["baseline_1_probs"]]
+            ev["step2_gate_applied"] = False
+            ev["step2_hour_bucket"] = None
+            ev["step2_fallback_reason"] = "future_date_shadow_inactive"
+            ev["upper_tail_floor_applied"] = False
 
         evaluations.append(ev)
     return evaluations
@@ -574,6 +612,12 @@ def _append_forward_forecast_ledger(
             "observed_max_so_far": ev.get("observed_max_so_far"),
             "truncation_applied": bool(ev.get("truncation_applied", False)),
             "buckets": ev.get("buckets") or [],
+            "baseline_1_probs": ev.get("baseline_1_probs") or ev.get("buckets") or [],
+            "candidate_2_shadow_probs": ev.get("candidate_2_shadow_probs") or [],
+            "step2_gate_applied": bool(ev.get("step2_gate_applied", False)),
+            "step2_hour_bucket": ev.get("step2_hour_bucket"),
+            "step2_fallback_reason": ev.get("step2_fallback_reason"),
+            "upper_tail_floor_applied": bool(ev.get("upper_tail_floor_applied", False)),
             "event_id": gamma_entry.get("event_id") or None,
             "slug": slug or None,
             "market_prices": gamma_entry.get("market_prices") or {},
@@ -608,6 +652,7 @@ def run_p1_pipeline_cycle(
 
     verified_specs = _load_verified_station_specs()
     specs_by_code = {s["station_code"]: s for s in verified_specs}
+    step2_manifest = load_step2_gate_manifest()
 
     snapshots_by_code: dict[str, dict[str, Any]] = {}
     active_specs: list[dict[str, Any]] = []
@@ -680,6 +725,7 @@ def run_p1_pipeline_cycle(
                 now=now,
                 bucket_mapping=bucket_mapping,
                 intraday_obs_by_station=obs_map,
+                step2_manifest=step2_manifest,
             )
         )
 
@@ -701,9 +747,10 @@ def run_p1_pipeline_cycle(
         for fam in ("station_temperature", "global_temperature_index", "sea_ice_extent")
     }
     station_cal_mode = family_gates["station_temperature"]["deployment_mode"]
+    step2_shadow_active = sum(1 for e in station_evaluations if e.get("step2_gate_applied"))
 
     status_payload = {
-        "schema_version": "p1_pipeline_status.v4",
+        "schema_version": "p1_pipeline_status.v5",
         "generated_at": now.isoformat(),
         "best_match_used": False,
         "stations_evaluated": stations_evaluated,
@@ -712,6 +759,8 @@ def run_p1_pipeline_cycle(
         "calibration_mode": station_cal_mode,
         "live_execution_authorized": False,
         "intraday_truncation_enabled": True,
+        "step2_shadow_only_enabled": True,
+        "step2_shadow_active_count": step2_shadow_active,
         "forward_ledger_appended": ledger_appended,
         "gamma_live_events_cached": len(gamma_map),
         "station_evaluations": station_evaluations,
@@ -750,6 +799,7 @@ def main() -> None:
         f"best_match_used={res['best_match_used']} regime_flag={res['regime_flag']} "
         f"calibration_mode={res['calibration_mode']} wal={res['wal_journal_mode']} "
         f"evals={len(res['station_evaluations'])} truncated={trunc_count} "
+        f"step2_shadow={res['step2_shadow_active_count']} "
         f"ledger_new={res['forward_ledger_appended']} gamma_events={res['gamma_live_events_cached']} "
         f"live_exec={res['live_execution_authorized']}"
     )
