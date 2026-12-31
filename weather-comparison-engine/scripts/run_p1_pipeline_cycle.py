@@ -397,6 +397,198 @@ def _fetch_live_intraday_obs_map(
     return out
 
 
+GAMMA_EVENTS_URL = "https://gamma-api.polymarket.com/events"
+_MONTH_NAMES = (
+    "",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)
+
+
+def _format_gamma_temp_slug(city_slug: str, target_date: str) -> str:
+    try:
+        y_s, m_s, d_s = target_date.split("-")
+        month_name = _MONTH_NAMES[int(m_s)]
+        return f"highest-temperature-in-{city_slug}-on-{month_name}-{int(d_s)}-{int(y_s)}"
+    except Exception:
+        return ""
+
+
+def _parse_yes_price(raw_prices: Any) -> float | None:
+    if raw_prices is None:
+        return None
+    try:
+        arr = json.loads(raw_prices) if isinstance(raw_prices, str) else raw_prices
+        if isinstance(arr, list) and arr:
+            val = float(arr[0])
+            if 0.0 <= val <= 1.0:
+                return round(val, 6)
+    except Exception:
+        return None
+    return None
+
+
+def _fetch_live_gamma_market_prices(
+    cache_path: Path,
+    *,
+    now_utc: datetime,
+    ttl_seconds: int = STATION_CACHE_TTL_SECONDS,
+) -> dict[str, dict[str, Any]]:
+    """Fetch active open Polymarket weather bucket YES prices (cached 30 min)."""
+    cached = _read_json(cache_path)
+    if isinstance(cached, dict) and cached.get("updated_at") and isinstance(cached.get("events_by_slug"), dict):
+        try:
+            ts = datetime.fromisoformat(str(cached["updated_at"]).replace("Z", "+00:00"))
+            if (now_utc - ts.astimezone(timezone.utc)).total_seconds() < ttl_seconds:
+                return cached["events_by_slug"]
+        except ValueError:
+            pass
+
+    events_by_slug: dict[str, dict[str, Any]] = {}
+    try:
+        with httpx.Client(timeout=10.0, headers={"User-Agent": "AARS-Research/1.0"}) as client:
+            for offset in (0, 100, 200):
+                resp = client.get(
+                    GAMMA_EVENTS_URL,
+                    params={
+                        "active": "true",
+                        "closed": "false",
+                        "tag_slug": "weather",
+                        "limit": 100,
+                        "offset": offset,
+                        "order": "id",
+                        "ascending": "false",
+                    },
+                )
+                resp.raise_for_status()
+                batch = resp.json()
+                if not isinstance(batch, list):
+                    break
+                for ev in batch:
+                    slug = str(ev.get("slug") or "")
+                    if not slug.startswith("highest-temperature-in-"):
+                        continue
+                    if ev.get("closed") is True or ev.get("archived") is True:
+                        continue
+                    prices: dict[str, float] = {}
+                    for m in ev.get("markets") or []:
+                        if m.get("closed") is True or m.get("archived") is True:
+                            continue
+                        label = str(m.get("groupItemTitle") or m.get("question") or "").strip()
+                        yp = _parse_yes_price(m.get("outcomePrices"))
+                        if label and yp is not None:
+                            prices[label] = yp
+                    if prices:
+                        events_by_slug[slug] = {
+                            "event_id": str(ev.get("id") or ""),
+                            "slug": slug,
+                            "market_prices": prices,
+                        }
+                if len(batch) < 100:
+                    break
+    except Exception:
+        if isinstance(cached, dict) and isinstance(cached.get("events_by_slug"), dict):
+            return cached["events_by_slug"]
+        return {}
+
+    if events_by_slug:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema_version": "gamma_weather_market_prices_cache.v1",
+            "updated_at": now_utc.isoformat(),
+            "events_count": len(events_by_slug),
+            "events_by_slug": events_by_slug,
+        }
+        tmp = cache_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(cache_path)
+    return events_by_slug
+
+
+def _append_forward_forecast_ledger(
+    ledger_path: Path,
+    station_evaluations: list[dict[str, Any]],
+    specs_by_code: dict[str, dict[str, Any]],
+    gamma_by_slug: dict[str, dict[str, Any]],
+    *,
+    now_utc: datetime,
+) -> int:
+    """Append pre-settlement forecast + live market price snapshot, deduplicated by (station, target_date, hour_utc)."""
+    capture_hour_utc = now_utc.strftime("%Y-%m-%dT%H:00:00Z")
+    existing_keys: set[tuple[str, str, str]] = set()
+    if ledger_path.exists():
+        for line in ledger_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+                existing_keys.add(
+                    (
+                        str(rec.get("station_code") or ""),
+                        str(rec.get("target_date") or ""),
+                        str(rec.get("capture_hour_utc") or ""),
+                    )
+                )
+            except Exception:
+                continue
+
+    new_rows: list[dict[str, Any]] = []
+    for ev in station_evaluations:
+        code = str(ev.get("station_code") or "").upper()
+        target_date = str(ev.get("target_date") or "")
+        if not code or not target_date:
+            continue
+        key = (code, target_date, capture_hour_utc)
+        if key in existing_keys:
+            continue
+
+        spec = specs_by_code.get(code) or {}
+        tz_name = str(spec.get("tz_name") or "UTC")
+        city_slug = str(spec.get("city_slug") or "")
+        slug = _format_gamma_temp_slug(city_slug, target_date) if city_slug else ""
+        gamma_entry = gamma_by_slug.get(slug) or {}
+
+        row = {
+            "schema_version": "forward_forecast_ledger.v1",
+            "captured_at_utc": now_utc.isoformat(),
+            "capture_hour_utc": capture_hour_utc,
+            "station_code": code,
+            "target_date": target_date,
+            "tz_name": tz_name,
+            "bucket_unit": ev.get("bucket_unit", "celsius"),
+            "bucket_mapping": ev.get("bucket_mapping", "half_int_round"),
+            "best_match_used": False,
+            "corrected_mean_c": ev.get("corrected_mean_c"),
+            "total_sigma_c": ev.get("total_sigma_c"),
+            "regime_flag": ev.get("regime_flag"),
+            "observed_max_so_far": ev.get("observed_max_so_far"),
+            "truncation_applied": bool(ev.get("truncation_applied", False)),
+            "buckets": ev.get("buckets") or [],
+            "event_id": gamma_entry.get("event_id") or None,
+            "slug": slug or None,
+            "market_prices": gamma_entry.get("market_prices") or {},
+        }
+        new_rows.append(row)
+        existing_keys.add(key)
+
+    if new_rows:
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with ledger_path.open("a", encoding="utf-8") as fh:
+            for row in new_rows:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return len(new_rows)
+
+
 def run_p1_pipeline_cycle(
     platform_root: Path,
     *,
@@ -404,7 +596,10 @@ def run_p1_pipeline_cycle(
     allow_live_klga_fetch: bool = False,
     allow_live_multisite_fetch: bool = False,
     allow_live_intraday_obs: bool = False,
+    allow_live_gamma_prices: bool = False,
+    record_forward_ledger: bool = True,
     intraday_obs_by_station: dict[str, dict[str, Any]] | None = None,
+    gamma_prices_by_slug: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
     rules_dir = platform_root / "weather-rules-research" / "data" / "outputs"
@@ -412,7 +607,7 @@ def run_p1_pipeline_cycle(
     comp_dir.mkdir(parents=True, exist_ok=True)
 
     verified_specs = _load_verified_station_specs()
-    live_fetch_any = allow_live_multisite_fetch or allow_live_klga_fetch
+    specs_by_code = {s["station_code"]: s for s in verified_specs}
 
     snapshots_by_code: dict[str, dict[str, Any]] = {}
     active_specs: list[dict[str, Any]] = []
@@ -456,6 +651,13 @@ def run_p1_pipeline_cycle(
     if allow_live_intraday_obs and not obs_map and active_specs:
         obs_map = _fetch_live_intraday_obs_map(active_specs, now=now)
 
+    gamma_map = dict(gamma_prices_by_slug or {})
+    if allow_live_gamma_prices and not gamma_map and active_specs:
+        gamma_map = _fetch_live_gamma_market_prices(
+            comp_dir / "gamma_weather_market_prices_cache.json",
+            now_utc=now,
+        )
+
     training_path = comp_dir / "training_samples.jsonl"
     training_events: list[dict[str, Any]] = []
     if training_path.exists():
@@ -481,6 +683,16 @@ def run_p1_pipeline_cycle(
             )
         )
 
+    ledger_appended = 0
+    if record_forward_ledger and station_evaluations:
+        ledger_appended = _append_forward_forecast_ledger(
+            comp_dir / "forward_forecast_ledger.jsonl",
+            station_evaluations,
+            specs_by_code,
+            gamma_map,
+            now_utc=now,
+        )
+
     stations_evaluated = list(dict.fromkeys(ev["station_code"] for ev in station_evaluations))
     primary_regime = station_evaluations[0]["regime_flag"] if station_evaluations else "NO_EXPLICIT_FORECAST"
 
@@ -500,6 +712,8 @@ def run_p1_pipeline_cycle(
         "calibration_mode": station_cal_mode,
         "live_execution_authorized": False,
         "intraday_truncation_enabled": True,
+        "forward_ledger_appended": ledger_appended,
+        "gamma_live_events_cached": len(gamma_map),
         "station_evaluations": station_evaluations,
         "family_graduation_gates": family_gates,
     }
@@ -522,11 +736,13 @@ def main() -> None:
     parser.add_argument("--platform-root", type=Path, default=DEFAULT_PLATFORM_ROOT)
     parser.add_argument("--no-live-multisite", action="store_true", help="Disable live Open-Meteo/TAF fetch for non-ZSPD stations")
     parser.add_argument("--no-live-intraday-obs", action="store_true", help="Disable live intraday METAR truncation fetch")
+    parser.add_argument("--no-live-gamma-prices", action="store_true", help="Disable live Polymarket Gamma bucket price fetch")
     args = parser.parse_args()
     res = run_p1_pipeline_cycle(
         args.platform_root,
         allow_live_multisite_fetch=not args.no_live_multisite,
         allow_live_intraday_obs=not args.no_live_intraday_obs,
+        allow_live_gamma_prices=not args.no_live_gamma_prices,
     )
     trunc_count = sum(1 for e in res["station_evaluations"] if e.get("truncation_applied"))
     print(
@@ -534,6 +750,7 @@ def main() -> None:
         f"best_match_used={res['best_match_used']} regime_flag={res['regime_flag']} "
         f"calibration_mode={res['calibration_mode']} wal={res['wal_journal_mode']} "
         f"evals={len(res['station_evaluations'])} truncated={trunc_count} "
+        f"ledger_new={res['forward_ledger_appended']} gamma_events={res['gamma_live_events_cached']} "
         f"live_exec={res['live_execution_authorized']}"
     )
 
