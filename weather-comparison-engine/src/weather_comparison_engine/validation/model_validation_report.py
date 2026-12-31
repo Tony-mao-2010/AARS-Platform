@@ -9,6 +9,7 @@ from weather_comparison_engine.schemas.training_sample import TrainingSample
 from weather_comparison_engine.probability.promotion_policy import PromotionPolicy
 from weather_comparison_engine.validation.backtester import Backtester
 from weather_comparison_engine.validation.calibration_evaluator import CalibrationEvaluator
+from weather_comparison_engine.validation.probability_calibrator import evaluate_walk_forward_calibration
 from weather_comparison_engine.validation.quality_reports import (
     build_family_rollout_summary,
     build_family_rollout_trend_summary,
@@ -138,12 +139,19 @@ def build_model_validation_report(
         backtest_report=backtest_report,
     )
     validation_report["validation_assimilation_summary"] = validation_assimilation_summary
+    walk_forward_calibration = evaluate_walk_forward_calibration(
+        samples,
+        probability_field="model_probability",
+        bucket_count=calibration_bucket_count,
+    )
+    validation_report["calibrated_shadow_evaluation"] = walk_forward_calibration
 
     calibration_report = {
         "schema_version": "calibration_report.v1",
         "generated_at": validation_report["generated_at"],
         "model_probability": model_calibration,
         "market_probability_baseline": market_baseline,
+        "walk_forward_platt_calibration": walk_forward_calibration,
     }
 
     return calibration_report, backtest_report, validation_report

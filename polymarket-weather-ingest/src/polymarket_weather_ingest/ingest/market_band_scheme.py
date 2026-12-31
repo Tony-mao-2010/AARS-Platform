@@ -75,7 +75,7 @@ def derive_market_band_spec(
 
     if "hottest year" in question or "rank among the hottest years" in question:
         ordinal_rank = _extract_global_temperature_ordinal_rank(market_question or "")
-        band = f"top_{ordinal_rank}" if ordinal_rank is not None else "top_3"
+        band = f"top_{ordinal_rank}" if ordinal_rank is not None else None
         label = f"ordinal_rank_{ordinal_rank}" if ordinal_rank is not None else "ordinal_rank"
         return MarketBandSpec(
             scheme="global_temperature_index_ordinal",
@@ -209,10 +209,17 @@ def derive_market_band_spec(
             unit="km_h",
         )
 
+    if _is_temperature_question(question):
+        return MarketBandSpec(
+            scheme="temperature_4_bucket",
+            band=_classify_probability_bucket(favored_probability),
+            label="probability_bucket",
+        )
+
     return MarketBandSpec(
-        scheme="temperature_4_bucket",
-        band=_classify_probability_bucket(favored_probability),
-        label="probability_bucket",
+        scheme="unknown",
+        band=None,
+        label=None,
     )
 
 
@@ -298,25 +305,48 @@ def _format_threshold(value: float) -> str:
     return str(value).replace(".", "_")
 
 
+def _is_temperature_question(question: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:temperature|temp|celsius|fahrenheit|degrees?)\b|°\s*[cf]",
+            question,
+            re.IGNORECASE,
+        )
+    )
+
+
 def _extract_global_temperature_ordinal_rank(question: str) -> int | None:
     match = re.search(
-        r"(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)[-\s]*hottest year",
+        r"(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)[-\s]*hottest year",
         question,
         re.IGNORECASE,
     )
-    if not match:
-        return None
+    if match:
+        ordinal_map = {
+            "first": 1,
+            "1st": 1,
+            "second": 2,
+            "2nd": 2,
+            "third": 3,
+            "3rd": 3,
+            "fourth": 4,
+            "4th": 4,
+            "fifth": 5,
+            "5th": 5,
+            "sixth": 6,
+            "6th": 6,
+            "seventh": 7,
+            "7th": 7,
+            "eighth": 8,
+            "8th": 8,
+            "ninth": 9,
+            "9th": 9,
+            "tenth": 10,
+            "10th": 10,
+        }
+        return ordinal_map.get(match.group(1).lower())
 
-    ordinal_map = {
-        "first": 1,
-        "second": 2,
-        "third": 3,
-        "fourth": 4,
-        "fifth": 5,
-        "sixth": 6,
-        "seventh": 7,
-        "eighth": 8,
-        "ninth": 9,
-        "tenth": 10,
-    }
-    return ordinal_map.get(match.group(1).lower())
+    if re.search(r"\bthe\s+hottest\s+year\b", question, re.IGNORECASE):
+        return 1
+
+    return None

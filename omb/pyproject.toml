@@ -1,0 +1,10 @@
+[project]
+name = "aars-task-manager"
+version = "0.3.0b9"
+requires-python = ">=3.13,<3.14"
+description = "OMB-003D review request gate and local MCP transport"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "frozen_payload/source/src"]
+testpaths = ["tests", "frozen_payload/source/tests"]
+addopts = "-p no:cacheprovider"

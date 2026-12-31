@@ -1,0 +1,16 @@
+[Unit]
+Description=AARS Weather PWB FastAPI Backend (Localhost Only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/AARS-Platform/polymarket-bot
+Environment=PWB_HOST=127.0.0.1
+Environment=PWB_PORT=8000
+ExecStart=/opt/AARS-Platform/.venv/bin/python -c "import os, uvicorn; from backend.app_factory import create_app; from backend.models.polymarket import MarketSourceMode; app = create_app(allow_network=True, allow_polymarket_network=True, market_source_mode=MarketSourceMode.HYBRID, archive_weather_on_probability_build=True); uvicorn.run(app, host=os.getenv('PWB_HOST','127.0.0.1'), port=int(os.getenv('PWB_PORT','8000')))"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

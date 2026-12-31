@@ -1,0 +1,16 @@
+[Unit]
+Description=AARS Market Cloud Read-Only API (Paper-Only, Localhost Only)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/AARS-Platform/aars-market-cloud
+Environment=AARS_HOST=127.0.0.1
+Environment=AARS_PORT=8765
+Environment=AARS_EXECUTION_MODE=PAPER_ONLY
+ExecStart=/usr/bin/python3 -u run_api.py --db data/mil3_market.sqlite --host 127.0.0.1 --port 8765
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

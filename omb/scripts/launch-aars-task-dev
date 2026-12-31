@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+umask 077
+ROOT=/Users/maolei/Documents/Codex/2026-11-25/aars-pdip-v0-4-3-pwb/work/omb003e-mcp-acceptance
+export PYTHONPATH="$ROOT/src:$ROOT/frozen_payload/source/src"
+export PYTHONDONTWRITEBYTECODE=1
+exec "$ROOT/.venv/bin/python" -m aars_task_manager.mcp_server --supervise \
+  --data-root "$ROOT/.devdata/openmausbot-task-dev"

@@ -1,0 +1,10 @@
+[Unit]
+Description=AARS Multisite Raw Archive, 20-Station Reconciler & Zero-Leakage Forward Eval Joiner (6h)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=180s
+WorkingDirectory=/opt/AARS-Platform
+ExecStart=/bin/bash -c 'VENV=/opt/AARS-Platform/.venv/bin; PYTHONPATH=/opt/AARS-Platform/weather-rules-research/src "$VENV/python" /opt/AARS-Platform/weather-rules-research/scripts/run_multisite_archive_and_reconcile.py --days-back 3 && PYTHONPATH=/opt/AARS-Platform/weather-comparison-engine/src "$VENV/python" /opt/AARS-Platform/weather-comparison-engine/scripts/join_forward_eval_samples.py --platform-root /opt/AARS-Platform'

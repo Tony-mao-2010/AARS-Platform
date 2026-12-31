@@ -99,3 +99,24 @@ def test_calibration_evaluator_handles_empty_labeled_set():
     assert report["family_rollout_summary"]["sample_count"] == 1
     assert report["family_rollout_trend_summary"]["sample_count"] == 1
     assert report["family_rollout_watchlist"]["sample_count"] == 1
+
+
+def test_calibration_evaluator_ignores_ordinal_model_value_when_probability_missing():
+    evaluator = CalibrationEvaluator()
+    report = evaluator.evaluate(
+        [
+            TrainingSample(
+                market_id="678687",
+                timestamp="2026-12-29T00:00:00Z",
+                market_family="global_temperature_index",
+                model_value=1.0,
+                model_probability=None,
+                outcome="NO",
+                is_labeled=True,
+            )
+        ],
+        probability_field="model_probability",
+    )
+
+    assert report["sample_count"] == 0
+    assert report["calibration_error"] is None
