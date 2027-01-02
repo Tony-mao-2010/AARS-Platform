@@ -114,7 +114,7 @@ def fetch_station_explicit_snapshot(
 ) -> dict[str, Any] | None:
     """Fetch explicit NWP (ecmwf_ifs025 + gfs_seamless, NO best_match) + optional TAF with local TTL cache."""
     cached = _read_json(cache_path)
-    if isinstance(cached, dict) and cached.get("updated_at"):
+    if isinstance(cached, dict) and cached.get("updated_at") and cached.get("forward_outlook"):
         try:
             ts = datetime.fromisoformat(str(cached["updated_at"]).replace("Z", "+00:00"))
             if (now_utc - ts.astimezone(timezone.utc)).total_seconds() < ttl_seconds:
@@ -553,6 +553,65 @@ def _fetch_live_gamma_market_prices(
     return events_by_slug
 
 
+def _load_hour_ledger_keys(ledger_path: Path, capture_hour_utc: str) -> set[tuple[str, str, str]]:
+    """Load dedup keys for `capture_hour_utc` in O(1) via sidecar index, with tail-scan fallback."""
+    index_path = ledger_path.with_name(f"{ledger_path.stem}_index.json")
+    if index_path.exists():
+        try:
+            idx = json.loads(index_path.read_text(encoding="utf-8"))
+            if idx.get("capture_hour_utc") == capture_hour_utc and isinstance(idx.get("keys"), list):
+                return {
+                    (str(item[0]), str(item[1]), capture_hour_utc)
+                    for item in idx["keys"]
+                    if isinstance(item, list) and len(item) >= 2
+                }
+        except Exception:
+            pass
+
+    existing_keys: set[tuple[str, str, str]] = set()
+    if ledger_path.exists():
+        size = ledger_path.stat().st_size
+        # Tail-scan last 256 KiB (covers >100 rows even with full shadow arrays) instead of full-file parse.
+        tail_bytes = 256 * 1024
+        with ledger_path.open("rb") as fh:
+            if size > tail_bytes:
+                fh.seek(size - tail_bytes)
+                fh.readline()  # discard partial leading line
+            chunk = fh.read().decode("utf-8", errors="ignore")
+        for line in chunk.splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+                if str(rec.get("capture_hour_utc") or "") == capture_hour_utc:
+                    existing_keys.add(
+                        (
+                            str(rec.get("station_code") or ""),
+                            str(rec.get("target_date") or ""),
+                            capture_hour_utc,
+                        )
+                    )
+            except Exception:
+                continue
+    return existing_keys
+
+
+def _save_hour_ledger_keys(
+    ledger_path: Path,
+    capture_hour_utc: str,
+    keys: set[tuple[str, str, str]],
+) -> None:
+    index_path = ledger_path.with_name(f"{ledger_path.stem}_index.json")
+    payload = {
+        "schema_version": "forward_forecast_ledger_index.v1",
+        "capture_hour_utc": capture_hour_utc,
+        "keys": sorted([k[0], k[1]] for k in keys if k[2] == capture_hour_utc),
+    }
+    tmp = index_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(index_path)
+
+
 def _append_forward_forecast_ledger(
     ledger_path: Path,
     station_evaluations: list[dict[str, Any]],
@@ -563,22 +622,7 @@ def _append_forward_forecast_ledger(
 ) -> int:
     """Append pre-settlement forecast + live market price snapshot, deduplicated by (station, target_date, hour_utc)."""
     capture_hour_utc = now_utc.strftime("%Y-%m-%dT%H:00:00Z")
-    existing_keys: set[tuple[str, str, str]] = set()
-    if ledger_path.exists():
-        for line in ledger_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            try:
-                rec = json.loads(line)
-                existing_keys.add(
-                    (
-                        str(rec.get("station_code") or ""),
-                        str(rec.get("target_date") or ""),
-                        str(rec.get("capture_hour_utc") or ""),
-                    )
-                )
-            except Exception:
-                continue
+    existing_keys = _load_hour_ledger_keys(ledger_path, capture_hour_utc)
 
     new_rows: list[dict[str, Any]] = []
     for ev in station_evaluations:
@@ -595,6 +639,9 @@ def _append_forward_forecast_ledger(
         city_slug = str(spec.get("city_slug") or "")
         slug = _format_gamma_temp_slug(city_slug, target_date) if city_slug else ""
         gamma_entry = gamma_by_slug.get(slug) or {}
+        total_sigma_c = ev.get("total_sigma_c")
+        if total_sigma_c is None and isinstance(ev.get("sigma_components"), dict):
+            total_sigma_c = ev["sigma_components"].get("sigma_total_c")
 
         row = {
             "schema_version": "forward_forecast_ledger.v1",
@@ -607,7 +654,7 @@ def _append_forward_forecast_ledger(
             "bucket_mapping": ev.get("bucket_mapping", "half_int_round"),
             "best_match_used": False,
             "corrected_mean_c": ev.get("corrected_mean_c"),
-            "total_sigma_c": ev.get("total_sigma_c"),
+            "total_sigma_c": total_sigma_c,
             "regime_flag": ev.get("regime_flag"),
             "observed_max_so_far": ev.get("observed_max_so_far"),
             "truncation_applied": bool(ev.get("truncation_applied", False)),
@@ -630,6 +677,7 @@ def _append_forward_forecast_ledger(
         with ledger_path.open("a", encoding="utf-8") as fh:
             for row in new_rows:
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        _save_hour_ledger_keys(ledger_path, capture_hour_utc, existing_keys)
     return len(new_rows)
 
 
@@ -665,6 +713,8 @@ def run_p1_pipeline_cycle(
             snap = _read_json(cache_path)
             if isinstance(snap, dict) and snap.get("forward_outlook"):
                 snapshots_by_code[code] = snap
+            elif allow_live_multisite_fetch:
+                to_fetch.append((spec, cache_path))
         elif allow_live_multisite_fetch or (allow_live_klga_fetch and code == "KLGA"):
             to_fetch.append((spec, cache_path))
         else:
@@ -675,7 +725,7 @@ def run_p1_pipeline_cycle(
     if to_fetch:
         from concurrent.futures import ThreadPoolExecutor
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             futs = {
                 pool.submit(fetch_station_explicit_snapshot, spec, cache_path, now_utc=now): spec["station_code"]
                 for spec, cache_path in to_fetch
@@ -703,12 +753,22 @@ def run_p1_pipeline_cycle(
             now_utc=now,
         )
 
-    training_path = comp_dir / "training_samples.jsonl"
     training_events: list[dict[str, Any]] = []
-    if training_path.exists():
-        for line in training_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                training_events.append(json.loads(line))
+    seen_event_keys: set[tuple[str, str]] = set()
+    for src_path in (comp_dir / "forward_eval_samples.jsonl", comp_dir / "training_samples.jsonl"):
+        if not src_path.exists():
+            continue
+        for line in src_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            sc = str(row.get("station_code") or row.get("station_id") or "").upper()
+            td = str(row.get("target_date") or row.get("event_date") or "")
+            if sc and td:
+                if (sc, td) in seen_event_keys:
+                    continue
+                seen_event_keys.add((sc, td))
+            training_events.append(row)
 
     station_evaluations: list[dict[str, Any]] = []
     for spec in active_specs:
