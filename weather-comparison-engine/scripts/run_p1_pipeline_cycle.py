@@ -26,6 +26,10 @@ from weather_comparison_engine.probability.station_bucket_engine import (
     evaluate_station_bucket_distribution,
     parse_polymarket_bucket_spec,
 )
+from weather_comparison_engine.probability.mos_taf_shadow_calibrator import (
+    evaluate_mos_taf_shadow_candidate,
+    load_station_mos_priors,
+)
 from weather_comparison_engine.probability.step2_shadow_nowcaster import (
     evaluate_step2_shadow_candidate,
     load_step2_gate_manifest,
@@ -242,6 +246,7 @@ def _evaluate_station_snapshot(
     bucket_mapping: str = "half_int_round",
     intraday_obs_by_station: dict[str, dict[str, Any]] | None = None,
     step2_manifest: dict[str, Any] | None = None,
+    mos_priors: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     evaluations: list[dict[str, Any]] = []
     init_run = str(snapshot.get("init_run_utc") or now.replace(minute=0, second=0, microsecond=0).isoformat())
@@ -359,6 +364,26 @@ def _evaluate_station_snapshot(
             ev["step2_hour_bucket"] = None
             ev["step2_fallback_reason"] = "future_date_shadow_inactive"
             ev["upper_tail_floor_applied"] = False
+
+        # Candidate-3 Shadow (OOS-gated historical MOS prior + adaptive NWP weights + shrunk TAF mean-fusion)
+        c3_res = evaluate_mos_taf_shadow_candidate(
+            station_code=ev["station_code"],
+            baseline_1_buckets=ev["baseline_1_probs"],
+            unit=ev["bucket_unit"],
+            bucket_mapping=bucket_mapping,
+            ecmwf_max_c=row.get("ecmwf_ifs025_max_c"),
+            gfs_max_c=row.get("gfs_seamless_max_c"),
+            taf_max_c=row.get("taf_max_c"),
+            locked_min_settled_value=locked_val if ev["target_date"] == today_local else None,
+            has_t_group_precision=has_t_group,
+            manifest=mos_priors,
+        )
+        ev["candidate_3_mos_taf_shadow_probs"] = c3_res["candidate_3_mos_taf_shadow_probs"]
+        ev["mos_prior_applied"] = c3_res["mos_prior_applied"]
+        ev["taf_mean_fusion_applied"] = c3_res["taf_mean_fusion_applied"]
+        ev["mos_taf_corrected_mean_c"] = c3_res["mos_taf_corrected_mean_c"]
+        ev["mos_taf_sigma_c"] = c3_res["mos_taf_sigma_c"]
+        ev["mos_fallback_reason"] = c3_res["mos_fallback_reason"]
 
         evaluations.append(ev)
     return evaluations
@@ -665,6 +690,12 @@ def _append_forward_forecast_ledger(
             "step2_hour_bucket": ev.get("step2_hour_bucket"),
             "step2_fallback_reason": ev.get("step2_fallback_reason"),
             "upper_tail_floor_applied": bool(ev.get("upper_tail_floor_applied", False)),
+            "candidate_3_mos_taf_shadow_probs": ev.get("candidate_3_mos_taf_shadow_probs") or [],
+            "mos_prior_applied": bool(ev.get("mos_prior_applied", False)),
+            "taf_mean_fusion_applied": bool(ev.get("taf_mean_fusion_applied", False)),
+            "mos_taf_corrected_mean_c": ev.get("mos_taf_corrected_mean_c"),
+            "mos_taf_sigma_c": ev.get("mos_taf_sigma_c"),
+            "mos_fallback_reason": ev.get("mos_fallback_reason"),
             "event_id": gamma_entry.get("event_id") or None,
             "slug": slug or None,
             "market_prices": gamma_entry.get("market_prices") or {},
@@ -701,6 +732,7 @@ def run_p1_pipeline_cycle(
     verified_specs = _load_verified_station_specs()
     specs_by_code = {s["station_code"]: s for s in verified_specs}
     step2_manifest = load_step2_gate_manifest()
+    mos_priors = load_station_mos_priors()
 
     snapshots_by_code: dict[str, dict[str, Any]] = {}
     active_specs: list[dict[str, Any]] = []
@@ -786,6 +818,7 @@ def run_p1_pipeline_cycle(
                 bucket_mapping=bucket_mapping,
                 intraday_obs_by_station=obs_map,
                 step2_manifest=step2_manifest,
+                mos_priors=mos_priors,
             )
         )
 
@@ -808,6 +841,9 @@ def run_p1_pipeline_cycle(
     }
     station_cal_mode = family_gates["station_temperature"]["deployment_mode"]
     step2_shadow_active = sum(1 for e in station_evaluations if e.get("step2_gate_applied"))
+    mos_taf_shadow_active = sum(
+        1 for e in station_evaluations if e.get("mos_prior_applied") or e.get("taf_mean_fusion_applied")
+    )
 
     status_payload = {
         "schema_version": "p1_pipeline_status.v5",
@@ -821,6 +857,8 @@ def run_p1_pipeline_cycle(
         "intraday_truncation_enabled": True,
         "step2_shadow_only_enabled": True,
         "step2_shadow_active_count": step2_shadow_active,
+        "mos_taf_shadow_only_enabled": True,
+        "mos_taf_shadow_active_count": mos_taf_shadow_active,
         "forward_ledger_appended": ledger_appended,
         "gamma_live_events_cached": len(gamma_map),
         "station_evaluations": station_evaluations,

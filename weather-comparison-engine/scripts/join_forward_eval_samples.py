@@ -235,30 +235,40 @@ def _select_dual_timepoint_slices(
     }
 
 
+MIN_HOURS_BEFORE_SETTLEMENT_FOR_FALLBACK = 2.0
+
+
 def _select_best_pre_settlement_snapshot(
     candidates: list[dict[str, Any]],
     *,
     target_date: str,
     tz_name: str,
-) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any] | None], int]:
-    """Return (primary_snapshot, dual_slices, leakage_blocked_count)."""
+    min_fallback_hours_before_settlement: float = MIN_HOURS_BEFORE_SETTLEMENT_FOR_FALLBACK,
+) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any] | None], int, int]:
+    """Return (primary_snapshot, dual_slices, leakage_blocked_count, near_close_skipped_count)."""
     valid, leakage_blocked = _filter_pre_settlement_valid(
         candidates,
         target_date=target_date,
         tz_name=tz_name,
     )
     if not valid:
-        return None, {"slice_12h": None, "slice_15h": None}, leakage_blocked
+        return None, {"slice_12h": None, "slice_15h": None}, leakage_blocked, 0
 
     dual_slices = _select_dual_timepoint_slices(valid, target_date=target_date, tz_name=tz_name)
-    # Primary event snapshot: prefer 12:00 slice, then 15:00 slice, else latest pre-settlement
+    # Primary event snapshot: prefer 12:00 slice, then 15:00 slice, else latest tradable pre-settlement (>=2h before close)
     if dual_slices["slice_12h"] is not None:
-        return dual_slices["slice_12h"], dual_slices, leakage_blocked
+        return dual_slices["slice_12h"], dual_slices, leakage_blocked, 0
     if dual_slices["slice_15h"] is not None:
-        return dual_slices["slice_15h"], dual_slices, leakage_blocked
+        return dual_slices["slice_15h"], dual_slices, leakage_blocked, 0
 
-    valid.sort(key=lambda x: x[0], reverse=True)
-    return valid[0][1], dual_slices, leakage_blocked
+    cutoff_utc = _settlement_cutoff_utc(target_date, tz_name)
+    min_gap_sec = max(0.0, float(min_fallback_hours_before_settlement)) * 3600.0
+    tradable = [(dt, rec) for dt, rec in valid if (cutoff_utc - dt).total_seconds() >= min_gap_sec]
+    if not tradable:
+        return None, dual_slices, leakage_blocked, 1
+
+    tradable.sort(key=lambda x: x[0], reverse=True)
+    return tradable[0][1], dual_slices, leakage_blocked, 0
 
 
 def _summarize_slice(
@@ -289,12 +299,23 @@ def _summarize_slice(
         "truncation_applied": bool(snap.get("truncation_applied", False)),
         "step2_gate_applied": bool(snap.get("step2_gate_applied", False)),
         "step2_fallback_reason": snap.get("step2_fallback_reason"),
+        "mos_prior_applied": bool(snap.get("mos_prior_applied", False)),
+        "taf_mean_fusion_applied": bool(snap.get("taf_mean_fusion_applied", False)),
         "baseline_1": b1_scores,
     }
     c2_buckets = snap.get("candidate_2_shadow_probs")
     if isinstance(c2_buckets, list) and c2_buckets:
         out["candidate_2_shadow"] = _score_snapshot_multiclass(
             c2_buckets,
+            market_prices,
+            winning_label,
+            unit=unit,
+            bucket_mapping=bucket_mapping,
+        )
+    c3_buckets = snap.get("candidate_3_mos_taf_shadow_probs")
+    if isinstance(c3_buckets, list) and c3_buckets:
+        out["candidate_3_mos_taf_shadow"] = _score_snapshot_multiclass(
+            c3_buckets,
             market_prices,
             winning_label,
             unit=unit,
@@ -362,6 +383,7 @@ def join_forward_eval_samples(
     skipped_oracle_audit_pending = 0
     already_joined = 0
     skipped_no_ledger = 0
+    skipped_near_close_locked = 0
     leakage_blocked_total = 0
     new_samples: list[dict[str, Any]] = []
 
@@ -391,14 +413,16 @@ def join_forward_eval_samples(
                 continue
 
             candidates = ledger_by_key.get((code_u, td)) or []
-            snap, dual_slices, blocked = _select_best_pre_settlement_snapshot(
+            snap, dual_slices, blocked, near_close_skip = _select_best_pre_settlement_snapshot(
                 candidates,
                 target_date=td,
                 tz_name=tz_name,
             )
             leakage_blocked_total += blocked
+            skipped_near_close_locked += near_close_skip
             if snap is None:
-                skipped_no_ledger += 1
+                if near_close_skip == 0:
+                    skipped_no_ledger += 1
                 continue
 
             market_prices: dict[str, float] = {
@@ -503,6 +527,7 @@ def join_forward_eval_samples(
         "already_joined": already_joined,
         "joined_new": len(new_samples),
         "skipped_no_pre_settlement_ledger": skipped_no_ledger,
+        "skipped_near_close_locked": skipped_near_close_locked,
         "post_settlement_leakage_blocked": leakage_blocked_total,
         "total_independent_events": gate["independent_event_count"],
         "min_required_events": gate["min_required_events"],
@@ -529,7 +554,8 @@ def main() -> None:
     print(
         f"[forward-join] verified_seen={res['verified_labels_seen']} joined_new={res['joined_new']} "
         f"already={res['already_joined']} audit_pending_skip={res['skipped_oracle_audit_pending']} "
-        f"no_ledger={res['skipped_no_pre_settlement_ledger']} leakage_blocked={res['post_settlement_leakage_blocked']} "
+        f"no_ledger={res['skipped_no_pre_settlement_ledger']} near_close_skip={res['skipped_near_close_locked']} "
+        f"leakage_blocked={res['post_settlement_leakage_blocked']} "
         f"N_event={res['total_independent_events']}/{res['min_required_events']} "
         f"cal_days={res['calendar_days_count']}/{res['min_required_calendar_days']}(rec:{res['recommended_calendar_days']}) "
         f"mode={res['deployment_mode']}"

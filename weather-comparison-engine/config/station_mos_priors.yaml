@@ -1,0 +1,247 @@
+schema_version: station_mos_priors.v1
+generated_date: '2027-01-02'
+deployment_mode: SHADOW_ONLY
+best_match_used: false
+explicit_nwp_models:
+- ecmwf_ifs025
+- gfs_seamless
+shrinkage_k: 15.0
+taf_mean_fusion_weight: 0.25
+taf_mean_fusion_max_shift_c: 1.5
+oos_validation_protocol: chronological_75_25_split_2026_01_01_to_2026_12_29_gate_dbrier_lt_0_and_dlogloss_lt_0
+summary:
+  total_stations: 20
+  enabled_stations: 16
+  disabled_stations: 4
+stations:
+  EGLC:
+    enabled: true
+    ecmwf_weight: 0.5073
+    gfs_weight: 0.4927
+    shrunk_bias_c: 0.1234
+    hist_resid_std_c: 0.8799
+    train_days_2026: 363
+    oos_n_days: 91
+    oos_dbrier: -0.0252
+    oos_dlogloss: -0.1129
+    oos_mae_before_c: 0.674
+    oos_mae_after_c: 0.675
+  HKO:
+    enabled: false
+    reason: non_metar_hko_daily_extract_not_in_2026_hourly_backtest
+  KATL:
+    enabled: true
+    ecmwf_weight: 0.2048
+    gfs_weight: 0.7952
+    shrunk_bias_c: 0.2784
+    hist_resid_std_c: 0.65
+    train_days_2026: 363
+    oos_n_days: 91
+    oos_dbrier: -0.021
+    oos_dlogloss: -0.1512
+    oos_mae_before_c: 0.34
+    oos_mae_after_c: 0.591
+  KDEN:
+    enabled: true
+    ecmwf_weight: 0.2096
+    gfs_weight: 0.7904
+    shrunk_bias_c: 0.0516
+    hist_resid_std_c: 0.65
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.0929
+    oos_dlogloss: -0.2986
+    oos_mae_before_c: 0.522
+    oos_mae_after_c: 0.445
+  KLAX:
+    enabled: true
+    ecmwf_weight: 0.2
+    gfs_weight: 0.8
+    shrunk_bias_c: -0.7559
+    hist_resid_std_c: 0.7701
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.0435
+    oos_dlogloss: -0.2036
+    oos_mae_before_c: 0.942
+    oos_mae_after_c: 0.625
+  KLGA:
+    enabled: true
+    ecmwf_weight: 0.251
+    gfs_weight: 0.749
+    shrunk_bias_c: -0.0573
+    hist_resid_std_c: 0.8023
+    train_days_2026: 363
+    oos_n_days: 91
+    oos_dbrier: -0.0508
+    oos_dlogloss: -0.1674
+    oos_mae_before_c: 0.57
+    oos_mae_after_c: 0.502
+  KMIA:
+    enabled: true
+    ecmwf_weight: 0.2291
+    gfs_weight: 0.7709
+    shrunk_bias_c: 0.4926
+    hist_resid_std_c: 0.6929
+    train_days_2026: 363
+    oos_n_days: 91
+    oos_dbrier: -0.0756
+    oos_dlogloss: -0.2298
+    oos_mae_before_c: 0.729
+    oos_mae_after_c: 0.648
+  KORD:
+    enabled: true
+    ecmwf_weight: 0.3051
+    gfs_weight: 0.6949
+    shrunk_bias_c: 0.0807
+    hist_resid_std_c: 0.797
+    train_days_2026: 363
+    oos_n_days: 91
+    oos_dbrier: -0.1077
+    oos_dlogloss: -0.2786
+    oos_mae_before_c: 0.522
+    oos_mae_after_c: 0.458
+  KSEA:
+    enabled: true
+    ecmwf_weight: 0.27
+    gfs_weight: 0.73
+    shrunk_bias_c: 0.5093
+    hist_resid_std_c: 0.6898
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.1172
+    oos_dlogloss: -0.3634
+    oos_mae_before_c: 0.93
+    oos_mae_after_c: 0.615
+  LFPB:
+    enabled: true
+    ecmwf_weight: 0.4442
+    gfs_weight: 0.5558
+    shrunk_bias_c: 0.4343
+    hist_resid_std_c: 0.7989
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.0697
+    oos_dlogloss: -0.2086
+    oos_mae_before_c: 0.723
+    oos_mae_after_c: 0.669
+  RJTT:
+    enabled: true
+    ecmwf_weight: 0.2993
+    gfs_weight: 0.7007
+    shrunk_bias_c: -0.1866
+    hist_resid_std_c: 1.0244
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.0165
+    oos_dlogloss: -0.0829
+    oos_mae_before_c: 0.958
+    oos_mae_after_c: 0.859
+  RKSI:
+    enabled: false
+    ecmwf_weight: 0.8
+    gfs_weight: 0.2
+    shrunk_bias_c: 1.1229
+    hist_resid_std_c: 1.1552
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: 0.0174
+    oos_dlogloss: 0.0587
+    oos_mae_before_c: 0.815
+    oos_mae_after_c: 0.926
+  SAEZ:
+    enabled: true
+    ecmwf_weight: 0.6078
+    gfs_weight: 0.3922
+    shrunk_bias_c: 0.6851
+    hist_resid_std_c: 0.9767
+    train_days_2026: 363
+    oos_n_days: 91
+    oos_dbrier: -0.0561
+    oos_dlogloss: -0.2027
+    oos_mae_before_c: 1.084
+    oos_mae_after_c: 0.889
+  WSSS:
+    enabled: true
+    ecmwf_weight: 0.3683
+    gfs_weight: 0.6317
+    shrunk_bias_c: 0.921
+    hist_resid_std_c: 0.8012
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.113
+    oos_dlogloss: -0.3511
+    oos_mae_before_c: 0.906
+    oos_mae_after_c: 0.593
+  ZBAA:
+    enabled: true
+    ecmwf_weight: 0.6059
+    gfs_weight: 0.3941
+    shrunk_bias_c: 0.5193
+    hist_resid_std_c: 1.3979
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.0279
+    oos_dlogloss: -0.0828
+    oos_mae_before_c: 1.26
+    oos_mae_after_c: 1.058
+  ZGGG:
+    enabled: true
+    ecmwf_weight: 0.4567
+    gfs_weight: 0.5433
+    shrunk_bias_c: 0.7526
+    hist_resid_std_c: 1.3612
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.0676
+    oos_dlogloss: -0.1904
+    oos_mae_before_c: 1.294
+    oos_mae_after_c: 0.922
+  ZGSZ:
+    enabled: true
+    ecmwf_weight: 0.7658
+    gfs_weight: 0.2342
+    shrunk_bias_c: -0.0881
+    hist_resid_std_c: 0.905
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.0374
+    oos_dlogloss: -0.1372
+    oos_mae_before_c: 0.803
+    oos_mae_after_c: 0.678
+  ZHHH:
+    enabled: false
+    ecmwf_weight: 0.5568
+    gfs_weight: 0.4432
+    shrunk_bias_c: 0.4038
+    hist_resid_std_c: 1.2111
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.0002
+    oos_dlogloss: 0.0174
+    oos_mae_before_c: 0.847
+    oos_mae_after_c: 0.824
+  ZSPD:
+    enabled: true
+    ecmwf_weight: 0.4901
+    gfs_weight: 0.5099
+    shrunk_bias_c: 0.8054
+    hist_resid_std_c: 0.8052
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: -0.104
+    oos_dlogloss: -0.3155
+    oos_mae_before_c: 0.841
+    oos_mae_after_c: 0.559
+  ZUUU:
+    enabled: false
+    ecmwf_weight: 0.5664
+    gfs_weight: 0.4336
+    shrunk_bias_c: 0.9622
+    hist_resid_std_c: 1.3391
+    train_days_2026: 362
+    oos_n_days: 91
+    oos_dbrier: 0.0004
+    oos_dlogloss: 0.011
+    oos_mae_before_c: 1.02
+    oos_mae_after_c: 1.051
