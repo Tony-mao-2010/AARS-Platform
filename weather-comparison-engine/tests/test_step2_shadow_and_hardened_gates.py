@@ -357,3 +357,78 @@ def test_ledger_o1_index_and_total_sigma_extraction(tmp_path: Path) -> None:
     n2 = p1._append_forward_forecast_ledger(ledger_path, evals, specs, {}, now_utc=now)
     assert n2 == 0
 
+
+def test_candidate3_mos_taf_shadow_gating_and_fusion() -> None:
+    from weather_comparison_engine.probability.mos_taf_shadow_calibrator import (
+        evaluate_mos_taf_shadow_candidate,
+        load_station_mos_priors,
+    )
+
+    priors = load_station_mos_priors()
+    assert priors["summary"]["enabled_stations"] == 16
+    assert priors["stations"]["ZSPD"]["enabled"] is True
+    assert priors["stations"]["RKSI"]["enabled"] is False
+    assert priors["stations"]["HKO"]["enabled"] is False
+
+    b1 = [
+        {"label": "<=6C", "lower_c": None, "upper_c": 6.5, "probability": 0.20},
+        {"label": "7C", "lower_c": 6.5, "upper_c": 7.5, "probability": 0.20},
+        {"label": "8C", "lower_c": 7.5, "upper_c": 8.5, "probability": 0.25},
+        {"label": "9C", "lower_c": 8.5, "upper_c": 9.5, "probability": 0.20},
+        {"label": ">=10C", "lower_c": 9.5, "upper_c": None, "probability": 0.15},
+    ]
+    # ZSPD (enabled) + TAF=9.0 should shift mean upward from ~7.95 toward ~9.0
+    res_zspd = evaluate_mos_taf_shadow_candidate(
+        station_code="ZSPD",
+        baseline_1_buckets=b1,
+        unit="celsius",
+        bucket_mapping="half_int_round",
+        ecmwf_max_c=8.1,
+        gfs_max_c=7.8,
+        taf_max_c=9.0,
+        manifest=priors,
+    )
+    assert res_zspd["mos_prior_applied"] is True
+    assert res_zspd["taf_mean_fusion_applied"] is True
+    assert res_zspd["mos_taf_corrected_mean_c"] > 8.5
+    assert abs(sum(b["probability"] for b in res_zspd["candidate_3_mos_taf_shadow_probs"]) - 1.0) < 1e-4
+
+    # RKSI (OOS-gate disabled) without TAF must fall back cleanly to Baseline-1
+    res_rksi = evaluate_mos_taf_shadow_candidate(
+        station_code="RKSI",
+        baseline_1_buckets=b1,
+        unit="celsius",
+        bucket_mapping="half_int_round",
+        ecmwf_max_c=8.1,
+        gfs_max_c=7.8,
+        taf_max_c=None,
+        manifest=priors,
+    )
+    assert res_rksi["mos_prior_applied"] is False
+    assert res_rksi["taf_mean_fusion_applied"] is False
+    assert res_rksi["mos_fallback_reason"] == "mos_station_oos_gate_disabled"
+    assert res_rksi["candidate_3_mos_taf_shadow_probs"] == b1
+
+
+def test_joiner_p2_excludes_near_close_locked_fallback_snapshots() -> None:
+    mod = _load_joiner()
+    # Snapshot at 23:02 local (0.97h before midnight) with no 12:00/15:00 slices -> skipped as near-close locked
+    cands = [
+        {
+            "captured_at_utc": "2026-12-31T15:02:00+00:00",  # 23:02 Asia/Shanghai
+            "station_code": "ZSPD",
+            "target_date": "2026-12-31",
+            "buckets": [{"label": "10C", "lower_c": 9.5, "upper_c": 10.5, "probability": 1.0}],
+            "market_prices": {"10°C": 0.9995},
+        }
+    ]
+    snap, _, blocked, near_close = mod._select_best_pre_settlement_snapshot(
+        cands,
+        target_date="2026-12-31",
+        tz_name="Asia/Shanghai",
+    )
+    assert snap is None
+    assert blocked == 0
+    assert near_close == 1
+
+
