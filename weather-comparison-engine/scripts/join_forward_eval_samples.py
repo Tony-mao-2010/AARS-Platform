@@ -314,6 +314,7 @@ def join_forward_eval_samples(
     rules_dir = platform_root / "weather-rules-research" / "data" / "outputs"
     ledger_path = comp_dir / "forward_forecast_ledger.jsonl"
     reconcile_path = rules_dir / "multisite_reconciliation_report.json"
+    forward_eval_path = comp_dir / "forward_eval_samples.jsonl"
     training_path = comp_dir / "training_samples.jsonl"
     status_path = comp_dir / "forward_eval_join_status.json"
 
@@ -335,19 +336,23 @@ def join_forward_eval_samples(
 
     existing_rows: list[dict[str, Any]] = []
     existing_station_dates: set[tuple[str, str]] = set()
-    if training_path.exists():
-        for line in training_path.read_text(encoding="utf-8").splitlines():
+    for src_path in (forward_eval_path, training_path):
+        if not src_path.exists():
+            continue
+        for line in src_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             try:
                 row = json.loads(line)
             except Exception:
                 continue
-            existing_rows.append(row)
             sc = str(row.get("station_code") or row.get("station_id") or "").upper()
             td = str(row.get("target_date") or row.get("event_date") or "")
             if sc and td:
+                if (sc, td) in existing_station_dates:
+                    continue
                 existing_station_dates.add((sc, td))
+            existing_rows.append(row)
 
     reconcile_data = json.loads(reconcile_path.read_text(encoding="utf-8")) if reconcile_path.exists() else {}
     stations_map = reconcile_data.get("stations") or {}
@@ -481,9 +486,10 @@ def join_forward_eval_samples(
 
     if new_samples:
         comp_dir.mkdir(parents=True, exist_ok=True)
-        with training_path.open("a", encoding="utf-8") as fh:
-            for row in new_samples:
-                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        for out_path in (forward_eval_path, training_path):
+            with out_path.open("a", encoding="utf-8") as fh:
+                for row in new_samples:
+                    fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     all_rows = existing_rows + new_samples
     gate = evaluate_family_graduation_and_breaker(all_rows, market_family="station_temperature")

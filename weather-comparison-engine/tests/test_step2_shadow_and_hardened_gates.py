@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 
 from weather_comparison_engine.probability.step2_shadow_nowcaster import (
@@ -15,10 +16,19 @@ from weather_comparison_engine.validation.calibration_graduation_gate import (
 )
 
 JOINER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "join_forward_eval_samples.py"
+P1_PATH = Path(__file__).resolve().parents[1] / "scripts" / "run_p1_pipeline_cycle.py"
 
 
 def _load_joiner():
     spec = importlib.util.spec_from_file_location("join_forward_eval_samples", JOINER_PATH)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_p1_script():
+    spec = importlib.util.spec_from_file_location("run_p1_pipeline_cycle", P1_PATH)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -310,3 +320,40 @@ def test_dual_timepoint_slices_and_oracle_audit_pending_exclusion(tmp_path: Path
     assert row["dual_timepoint_slices"]["slice_12h"] is not None
     assert row["dual_timepoint_slices"]["slice_15h"] is not None
     assert row["dual_timepoint_slices"]["slice_15h"]["candidate_2_shadow"]["multiclass_brier_model"] < row["dual_timepoint_slices"]["slice_15h"]["baseline_1"]["multiclass_brier_model"]
+
+    # Durable forward_eval_samples.jsonl survives training_samples.jsonl overwrite (e.g. build-feature-store)
+    assert (comp_dir / "forward_eval_samples.jsonl").exists()
+    (comp_dir / "training_samples.jsonl").write_text("", encoding="utf-8")
+    res2 = mod.join_forward_eval_samples(tmp_path, oracle_spec_path=spec_file)
+    assert res2["already_joined"] == 1
+    assert res2["joined_new"] == 0
+    assert res2["total_independent_events"] == 1
+
+
+def test_ledger_o1_index_and_total_sigma_extraction(tmp_path: Path) -> None:
+    p1 = _load_p1_script()
+    ledger_path = tmp_path / "forward_forecast_ledger.jsonl"
+    now = datetime(2027, 1, 2, 14, 15, tzinfo=timezone.utc)
+    evals = [
+        {
+            "station_code": "ZSPD",
+            "target_date": "2027-01-02",
+            "bucket_unit": "celsius",
+            "bucket_mapping": "half_int_round",
+            "corrected_mean_c": 5.95,
+            "sigma_components": {"sigma_total_c": 1.3549},
+            "regime_flag": "ALIGNED",
+            "buckets": [{"label": "6C", "lower_c": 5.5, "upper_c": 6.5, "probability": 1.0}],
+        }
+    ]
+    specs = {"ZSPD": {"tz_name": "Asia/Shanghai", "city_slug": "shanghai"}}
+    n1 = p1._append_forward_forecast_ledger(ledger_path, evals, specs, {}, now_utc=now)
+    assert n1 == 1
+    rec = json.loads(ledger_path.read_text(encoding="utf-8").splitlines()[0])
+    assert rec["total_sigma_c"] == 1.3549
+    idx_path = tmp_path / "forward_forecast_ledger_index.json"
+    assert idx_path.exists()
+    # Second call in same hour hits O(1) index and appends 0
+    n2 = p1._append_forward_forecast_ledger(ledger_path, evals, specs, {}, now_utc=now)
+    assert n2 == 0
+
